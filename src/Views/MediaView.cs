@@ -67,7 +67,9 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         TextElement.SetForeground(this, Brushes.White);
 
         // Backdrop: the cover blown up and blurred, darkened so white text stays readable.
-        _backdropImage.RenderTransform = new ScaleTransform(1.4, 1.4);
+        // Oversized so the blur's soft edges fall outside the panel instead of fading to black inside it.
+        _backdropImage.Margin = new Thickness(-90);
+        _backdropImage.RenderTransform = new ScaleTransform(1.2, 1.2);
         _backdropImage.Effect = new BlurEffect { Radius = 48, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
         RenderOptions.SetBitmapScalingMode(_backdropImage, BitmapScalingMode.LowQuality);
         _backdrop.Children.Add(_backdropImage);

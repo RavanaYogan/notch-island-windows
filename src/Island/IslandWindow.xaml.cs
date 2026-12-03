@@ -426,7 +426,7 @@ public partial class IslandWindow : Window, IIslandHost
             return Mode.Activity;
         if (_hasAlert)
             return Mode.Alert;
-        if (_mediaPillWanted && _media.Current != null)
+        if (_mediaPillWanted && _media.Current != null || _mediaGrace.IsEnabled)
             return Mode.Media;
         bool slim = _settings.GetBool("slimOverMaximized") && _screen != null && _screen.IsMaximizedUnder;
         return slim ? Mode.Slim : Mode.Compact;
@@ -710,29 +710,24 @@ public partial class IslandWindow : Window, IIslandHost
 
     // ---------------------------------------------------------------- Media pill
 
+    // The media pill stays while a track is loaded, playing or paused; the clock comes back a moment after the
+    // last player goes away, so a gap between tracks never flickers.
     void OnMediaChanged()
     {
         var track = _media.Current;
-        if (track != null && track.IsPlaying)
+        if (track != null)
         {
             _mediaGrace.Stop();
             _mediaPillWanted = true;
+            SyncMediaPill(track);
         }
         else if (_mediaPillWanted && !_mediaGrace.IsEnabled)
         {
-            // A short pause (or the gap between tracks) keeps the media pill; a longer one gives the clock back.
             _mediaGrace.Start();
         }
-        if (track == null)
-        {
-            _mediaGrace.Stop();
-            _mediaPillWanted = false;
-        }
-        SyncMediaPill(track);
         if (_mode is Mode.Compact or Mode.Slim or Mode.Media)
             SetMode(RestingMode());
-        else
-            SyncPillEqualizer();
+        SyncPillEqualizer();
     }
 
     void SyncMediaPill(MediaTrack track)
