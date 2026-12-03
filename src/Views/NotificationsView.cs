@@ -103,25 +103,8 @@ public sealed class NotificationsView : Grid, IPanelView
 
     FrameworkElement Row(NotificationItem item)
     {
-        // App icon, rounded like a tile; the bell stands in when the app has none.
-        FrameworkElement icon;
-        if (item.AppIcon != null)
-        {
-            var image = new Image { Source = item.AppIcon, Width = 32, Height = 32, Stretch = Stretch.Uniform };
-            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-            icon = image;
-        }
-        else
-        {
-            icon = new Border
-            {
-                Width = 32,
-                Height = 32,
-                CornerRadius = new CornerRadius(9),
-                Child = Icons.PathIcon(Icons.Notifications, 16),
-            };
-            ((Border)icon).SetResourceReference(Border.BackgroundProperty, "Fill2");
-        }
+        // Every app's icon sits on the same rounded tile; the bell stands in when the app has none.
+        FrameworkElement icon = Icons.AppTile(item.AppIcon, 36, Icons.PathIcon(Icons.Notifications, 15));
         icon.VerticalAlignment = VerticalAlignment.Top;
         icon.Margin = new Thickness(0, 2, 12, 0);
 

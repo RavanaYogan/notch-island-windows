@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -127,6 +128,38 @@ public static class Icons
             RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Control), 1),
         });
         return path;
+    }
+
+    // An app icon on a rounded tile, like a phone's home screen: every app gets the same rounded shape whatever its
+    // own icon looks like. Without an icon the fallback element sits on the tile instead.
+    public static Border AppTile(ImageSource image, double size, FrameworkElement fallback = null)
+    {
+        double radius = Math.Round(size * 0.26);
+        double inset = Math.Round(size * 0.14);
+        FrameworkElement content;
+        if (image != null)
+        {
+            var picture = new Image { Source = image, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+            content = picture;
+        }
+        else
+        {
+            content = fallback ?? Glyph(Info, size * 0.45);
+        }
+        content.HorizontalAlignment = HorizontalAlignment.Center;
+        content.VerticalAlignment = VerticalAlignment.Center;
+        var tile = new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(radius),
+            Padding = new Thickness(inset),
+            Child = content,
+            ClipToBounds = true,
+        };
+        tile.SetResourceReference(Border.BackgroundProperty, "Fill2");
+        return tile;
     }
 
     public static Brush BrushOf(string hex)

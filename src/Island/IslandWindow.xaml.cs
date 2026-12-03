@@ -104,6 +104,8 @@ public partial class IslandWindow : Window, IIslandHost
     // Tabs of the open panel
     MediaView _mediaView;
     NotificationsView _notificationsView;
+    ClipboardView _clipboardView;
+    readonly ClipboardService _clipboard;
     readonly NotificationService _notifications;
     readonly System.Windows.Shapes.Ellipse _unreadDot = new()
     {
@@ -129,6 +131,7 @@ public partial class IslandWindow : Window, IIslandHost
         _media = new MediaService(Dispatcher);
         _notifications = new NotificationService(Dispatcher);
         _power = new PowerService(Dispatcher);
+        _clipboard = new ClipboardService(Dispatcher);
         _bluetooth = new BluetoothAudioService(Dispatcher);
         Surface.Fill = _surfaceBrush;
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
@@ -284,6 +287,7 @@ public partial class IslandWindow : Window, IIslandHost
         style &= ~Native.WS_EX_APPWINDOW;
         Native.SetWindowLong(_hwnd, Native.GWL_EXSTYLE, style);
         HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+        Native.AddClipboardFormatListener(_hwnd);
 
         _screen = new ScreenWatcher(_hwnd);
         _screen.Changed += OnScreenChanged;
@@ -299,6 +303,8 @@ public partial class IslandWindow : Window, IIslandHost
             handled = true;
             return new IntPtr(Native.MA_NOACTIVATE);
         }
+        if (msg == Native.WM_CLIPBOARDUPDATE)
+            _clipboard.OnClipboardUpdate();
         if (msg == Native.WM_DPICHANGED || msg == Native.WM_DISPLAYCHANGE)
             Dispatcher.BeginInvoke(Place);
         return IntPtr.Zero;
@@ -373,11 +379,13 @@ public partial class IslandWindow : Window, IIslandHost
     {
         _mediaView = new MediaView(this, _media);
         _notificationsView = new NotificationsView(this, _notifications);
+        _clipboardView = new ClipboardView(_clipboard);
         BackdropHost.Children.Add(_mediaView.Backdrop);
 
         AddTab("Media", Icons.Glyph(Icons.Music, 15), _mediaView);
         var bell = new Grid { Children = { Icons.PathIcon(Icons.Notifications, 16), _unreadDot } };
         AddTab("Notifications", bell, _notificationsView);
+        AddTab("Clipboard", Icons.Glyph(Icons.Clipboard, 15), _clipboardView);
         _tabs[0].Tab.IsChecked = true;
         _shownView = _mediaView;
         _mediaView.Visibility = Visibility.Visible;
@@ -498,11 +506,22 @@ public partial class IslandWindow : Window, IIslandHost
     {
         if (Environment.GetEnvironmentVariable("NOTCH_ISLAND_DEMO") != "1")
             return;
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap(320, 180, 96, 96, PixelFormats.Pbgra32);
+        var drawing = new DrawingVisual();
+        using (var dc = drawing.RenderOpen())
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0xff, 0x6b, 0x3d), Color.FromRgb(0x5b, 0x2a, 0xd6), 30), null, new Rect(0, 0, 320, 180));
+        picture.Render(drawing);
+        picture.Freeze();
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Files, Files = new[] { @"C:\Users\Public\report.pdf", @"C:\Users\Public\notes.txt" }, Text = "report.pdf", Time = DateTime.Now.AddMinutes(-42) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Image, Image = picture, Full = picture, Text = "320 × 180", SourceApp = "Snipping Tool", Time = DateTime.Now.AddMinutes(-9) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Link, Text = "https://github.com/RavanaYogan/notch-island", SourceApp = "Brave", Time = DateTime.Now.AddMinutes(-3) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Text, Text = "Meet at the station at 7, bring the tickets and the charger.", SourceApp = "Notepad", Time = DateTime.Now });
         var steps = new (double Seconds, Action Show)[]
         {
             (3, () => ShowEvent(LiveEvents.Charging(true, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
             (8, () => ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4)),
             (14, () => ShowEvent(LiveEvents.Charging(false, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
+            (19, () => ShowEvent(LiveEvents.Notification("WhatsApp", null, "Ravana", "Are you coming tonight?"), LiveEvents.NotificationWidth, LiveEvents.NotificationHeight, 5)),
         };
         foreach (var (seconds, show) in steps)
         {
@@ -919,8 +938,8 @@ public partial class IslandWindow : Window, IIslandHost
 
     // ---------------------------------------------------------------- Notifications
 
-    // A new notification pops the notch open briefly with the sending app's icon, unless the list is already on
-    // screen or alerts are off.
+    // A new notification grows the notch like a phone's island, with the sending app's tile, then it shrinks back
+    // after a few seconds. Not while the list is already on screen, or with alerts off.
     void OnNotificationArrived(NotificationItem item)
     {
         if (item == null || !_settings.GetBool("alerts") || !IsVisible)
@@ -930,9 +949,8 @@ public partial class IslandWindow : Window, IIslandHost
             _notifications.MarkAllRead();
             return;
         }
-        string detail = string.IsNullOrWhiteSpace(item.Body) ? item.AppName : item.Body.Replace('\n', ' ');
-        ShowAlert(new AlertInfo(null, item.Title, detail, 5, Image: item.AppIcon,
-            PathIcon: item.AppIcon == null ? Icons.Notifications : null));
+        ShowEvent(LiveEvents.Notification(item.AppName, item.AppIcon, item.Title, item.Body),
+            LiveEvents.NotificationWidth, LiveEvents.NotificationHeight, 5);
     }
 
     // ---------------------------------------------------------------- Clock, volume, activities
@@ -1083,7 +1101,7 @@ public partial class IslandWindow : Window, IIslandHost
                 break;
             default:
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target == "notifications" ? (FrameworkElement)_notificationsView : _mediaView));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
@@ -1156,6 +1174,8 @@ public partial class IslandWindow : Window, IIslandHost
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        if (_hwnd != IntPtr.Zero)
+            Native.RemoveClipboardFormatListener(_hwnd);
         _screen?.Dispose();
         foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications, _brightness, _power, _bluetooth })
         {
