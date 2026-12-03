@@ -27,7 +27,7 @@ public sealed class NotchSettings
     };
     public static readonly IReadOnlyDictionary<string, double> PanelWidths = new Dictionary<string, double>
     {
-        ["compact"] = 600, ["standard"] = 640, ["wide"] = 720,
+        ["compact"] = 440, ["standard"] = 480, ["wide"] = 540,
     };
     public static readonly IReadOnlyDictionary<string, int> ParticleAmounts = new Dictionary<string, int>
     {
@@ -57,7 +57,7 @@ public sealed class NotchSettings
         ["particleAmount"] = "normal",
         ["particleSpeed"] = "normal",
         ["equalizer"] = true,
-        ["equalizerStyle"] = "bars",
+        ["equalizerStyle"] = "pixels",
         ["equalizerSize"] = "medium",
         ["equalizerSpeed"] = "normal",
         ["alerts"] = true,

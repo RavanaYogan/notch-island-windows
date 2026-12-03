@@ -1,26 +1,397 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
 using NotchIsland.Core;
+using NotchIsland.Services;
+using NotchIsland.Services.Media;
+using NotchIsland.Views.Media;
 
 namespace NotchIsland.Views;
 
-// STUB: replaced by its feature module.
-public sealed class MediaView : UserControl, IPanelView, IDisposable
+// The media card of the open notch: cover, title and artist, a wavy progress line, transport controls, volume and
+// a tab per player. It is always dark, with the cover blurred behind it.
+public sealed class MediaView : Grid, IPanelView, IDisposable
 {
-    public MediaView(IIslandHost host)
+    const double CoverSize = 72;
+    const double CoverRadius = 16;
+    const double MaxCoverAspect = 16.0 / 9.0;
+    static readonly Color SoftText = Color.FromRgb(0xc7, 0xc7, 0xcc);
+
+    readonly IIslandHost _host;
+    readonly MediaService _media;
+    readonly AudioService _audio = AudioService.Default;
+    readonly DispatcherTimer _positionTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+
+    readonly Border _cover = new() { CornerRadius = new CornerRadius(CoverRadius), ClipToBounds = true };
+    readonly ScaleTransform _coverPop = new(1, 1);
+    readonly TextBlock _coverPlaceholder;
+    readonly Border _badge;
+    readonly Image _badgeImage = new() { Width = 16, Height = 16 };
+    readonly TextBlock _badgeGlyph;
+    readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
+    readonly TextBlock _artist = new() { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+    readonly EqualizerVisual _cardEqualizer = new();
+    readonly WaveProgress _progress = new();
+    readonly TextBlock _elapsed = TimeLabel(TextAlignment.Left);
+    readonly TextBlock _remaining = TimeLabel(TextAlignment.Right);
+    readonly Button _previous, _playPause, _next;
+    readonly TextBlock _playGlyph;
+    readonly Button _muteButton;
+    readonly TextBlock _muteGlyph;
+    readonly FlatSlider _volume = new(96);
+    readonly StackPanel _volumeBox;
+    readonly StackPanel _playerTabs = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+
+    readonly Grid _backdrop = new() { IsHitTestVisible = false, ClipToBounds = true };
+    readonly Image _backdropImage = new() { Stretch = Stretch.UniformToFill, RenderTransformOrigin = new Point(0.5, 0.5) };
+    readonly Rectangle _backdropShade = new() { Fill = Brushes.Black };
+
+    BitmapSource _shownCover;
+    bool _coverShownOnce;
+    bool _active;
+    string _shownSession;
+
+    public MediaView(IIslandHost host, MediaService media)
     {
-        Content = new TextBlock { Text = "MediaView", Foreground = System.Windows.Media.Brushes.Gray, Margin = new Thickness(8) };
+        _host = host;
+        _media = media;
+        TextElement.SetForeground(this, Brushes.White);
+
+        // Backdrop: the cover blown up and blurred, darkened so white text stays readable.
+        _backdropImage.RenderTransform = new ScaleTransform(1.4, 1.4);
+        _backdropImage.Effect = new BlurEffect { Radius = 48, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
+        RenderOptions.SetBitmapScalingMode(_backdropImage, BitmapScalingMode.LowQuality);
+        _backdrop.Children.Add(_backdropImage);
+        _backdrop.Children.Add(_backdropShade);
+        _backdrop.Visibility = Visibility.Collapsed;
+
+        // Cover with the player's badge at its corner.
+        _coverPlaceholder = Icons.Glyph(Icons.Music, 28, new SolidColorBrush(Color.FromArgb(140, 255, 255, 255)));
+        _coverPlaceholder.HorizontalAlignment = HorizontalAlignment.Center;
+        _coverPlaceholder.VerticalAlignment = VerticalAlignment.Center;
+        _cover.Height = CoverSize;
+        _cover.Width = CoverSize;
+        _cover.Child = _coverPlaceholder;
+        _cover.RenderTransformOrigin = new Point(0.5, 0.5);
+        _cover.RenderTransform = _coverPop;
+        RenderOptions.SetBitmapScalingMode(_cover, BitmapScalingMode.HighQuality);
+        _badgeGlyph = Icons.Glyph(Icons.Music, 12, Brushes.White);
+        _badge = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(8),
+            Background = Icons.BrushOf("#2c2c2e"),
+            BorderBrush = Brushes.Black,
+            BorderThickness = new Thickness(2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -6, -6),
+            Child = new Grid { Children = { _badgeImage, _badgeGlyph } },
+        };
+        var coverStack = new Grid { VerticalAlignment = VerticalAlignment.Center, Children = { _cover, _badge } };
+
+        // Title, artist and the card's own equaliser.
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 12, 0) };
+        texts.Children.Add(_title);
+        texts.Children.Add(_artist);
+        _cardEqualizer.VerticalAlignment = VerticalAlignment.Center;
+        _cardEqualizer.Margin = new Thickness(0, 0, 4, 0);
+        var trackRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(coverStack, Dock.Left);
+        DockPanel.SetDock(_cardEqualizer, Dock.Right);
+        trackRow.Children.Add(coverStack);
+        trackRow.Children.Add(_cardEqualizer);
+        trackRow.Children.Add(texts);
+
+        // Progress with elapsed and remaining time at its ends.
+        _progress.Margin = new Thickness(10, 0, 10, 0);
+        _progress.SeekRequested += fraction =>
+        {
+            var track = _media.Current;
+            if (track != null && track.CanSeek)
+                _media.Seek(TimeSpan.FromTicks((long)(track.Duration.Ticks * fraction)));
+        };
+        var progressRow = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
+        _elapsed.MinWidth = 36;
+        _remaining.MinWidth = 40;
+        DockPanel.SetDock(_elapsed, Dock.Left);
+        DockPanel.SetDock(_remaining, Dock.Right);
+        progressRow.Children.Add(_elapsed);
+        progressRow.Children.Add(_remaining);
+        progressRow.Children.Add(_progress);
+
+        // Volume | previous, play, next | players
+        _muteGlyph = Icons.Glyph(Icons.VolumeHigh, 14, Brushes.White);
+        _muteButton = new Button { Style = (Style)Application.Current.FindResource("IconButton"), Width = 26, Height = 26, Content = _muteGlyph, ToolTip = "Mute" };
+        _muteButton.Click += (_, _) => _audio.IsMuted = !_audio.IsMuted;
+        _volume.Margin = new Thickness(6, 0, 0, 0);
+        _volume.VerticalAlignment = VerticalAlignment.Center;
+        _volume.ValueChanged += value =>
+        {
+            _audio.Volume = value;
+            if (value <= 0 != _audio.IsMuted)
+                _audio.IsMuted = value <= 0;
+            SyncMuteGlyph(value);
+        };
+        _volumeBox = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        _volumeBox.Children.Add(_muteButton);
+        _volumeBox.Children.Add(_volume);
+
+        _previous = ControlButton(Icons.Previous, 16, 38, "Previous");
+        _playGlyph = Icons.Glyph(Icons.Play, 22, Brushes.White);
+        _playPause = ControlButton(null, 22, 46, "Play");
+        _playPause.Content = _playGlyph;
+        _next = ControlButton(Icons.Next, 16, 38, "Next");
+        _previous.Click += (_, _) => _media.Previous();
+        _playPause.Click += (_, _) => _media.PlayPause();
+        _next.Click += (_, _) => _media.Next();
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        controls.Children.Add(_previous);
+        controls.Children.Add(_playPause);
+        controls.Children.Add(_next);
+        _playPause.Margin = new Thickness(10, 0, 10, 0);
+
+        var bottomRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        SetColumn(controls, 1);
+        SetColumn(_playerTabs, 2);
+        bottomRow.Children.Add(_volumeBox);
+        bottomRow.Children.Add(controls);
+        bottomRow.Children.Add(_playerTabs);
+
+        var stack = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        stack.Children.Add(trackRow);
+        stack.Children.Add(progressRow);
+        stack.Children.Add(bottomRow);
+        Children.Add(stack);
+
+        _positionTimer.Tick += (_, _) => SyncPosition();
+        _media.Changed += Sync;
+        _audio.Changed += _ => Dispatcher.BeginInvoke(SyncVolume);
+        _host.Settings.Changed += key =>
+        {
+            if (key.StartsWith("equalizer"))
+                ApplyEqualizerLook();
+        };
+        ApplyEqualizerLook();
+        SyncVolume();
+        Sync();
     }
 
-    // Drawn behind everything in the island while the media card shows (blurred cover, particles).
-    public FrameworkElement Backdrop { get; } = new Grid();
-    // The small equaliser beside the time in the closed pill; collapsed when nothing plays.
-    public FrameworkElement PillEqualizer { get; } = new Grid { Visibility = Visibility.Collapsed };
-    // True while the media card is on screen in the open notch.
-    public double? PreferredWidth => null;
-    public void SetActive(bool onScreen) { }
+    // The blurred cover; the island places it behind the whole panel and clips it to its shape.
+    public FrameworkElement Backdrop => _backdrop;
 
-    public void Dispose() { }
+    public double? PreferredWidth => null;
+
+    public void SetActive(bool onScreen)
+    {
+        _active = onScreen;
+        Sync();
+    }
+
+    static TextBlock TimeLabel(TextAlignment alignment)
+    {
+        var label = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(SoftText),
+            TextAlignment = alignment,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Typography.SetNumeralAlignment(label, FontNumeralAlignment.Tabular);
+        return label;
+    }
+
+    static Button ControlButton(string glyph, double glyphSize, double size, string tip) => new()
+    {
+        Style = (Style)Application.Current.FindResource("IconButton"),
+        Width = size,
+        Height = size,
+        Content = glyph == null ? null : Icons.Glyph(glyph, glyphSize, Brushes.White),
+        ToolTip = tip,
+    };
+
+    void ApplyEqualizerLook()
+    {
+        var settings = _host.Settings;
+        _cardEqualizer.SetLook(settings.GetString("equalizerStyle"), settings.GetString("equalizerSize"),
+            NotchSettings.MotionSpeeds[settings.GetString("equalizerSpeed")]);
+    }
+
+    void Sync()
+    {
+        var track = _media.Current;
+        bool has = track != null;
+        Color tint = track?.Tint ?? Colors.White;
+
+        _title.Text = has ? track.Title : "Nothing playing";
+        _artist.Text = has ? (track.Artist is { Length: > 0 } artist ? artist : track.AppName) : "Play a song or a video to see it here";
+        _artist.Foreground = new SolidColorBrush(track?.Tint ?? SoftText);
+        _playGlyph.Text = has && track.IsPlaying ? Icons.Pause : Icons.Play;
+        _playPause.ToolTip = has && track.IsPlaying ? "Pause" : "Play";
+        _playPause.IsEnabled = has;
+        _previous.IsEnabled = has && (track.CanPrevious || track.CanSeek);
+        _next.IsEnabled = has && (track.CanNext || track.CanSeek);
+        _previous.ToolTip = has && !track.CanPrevious ? "Back 10 seconds" : "Previous";
+        _next.ToolTip = has && !track.CanNext ? "Forward 10 seconds" : "Next";
+        _progress.Tint = tint;
+        _progress.CanSeek = has && track.CanSeek;
+        _cardEqualizer.Tint = tint;
+        _cardEqualizer.IsPlaying = has && track.IsPlaying && _active;
+        _cardEqualizer.Visibility = has && track.IsPlaying && _host.Settings.GetBool("equalizer") ? Visibility.Visible : Visibility.Hidden;
+
+        SyncBadge(track);
+        SyncCover(track);
+        SyncPlayerTabs();
+        SyncPosition();
+
+        bool tick = _active && has && track.IsPlaying;
+        if (tick && !_positionTimer.IsEnabled)
+            _positionTimer.Start();
+        else if (!tick)
+            _positionTimer.Stop();
+
+        if (has && _shownSession != null && _shownSession != track.SessionId)
+            SlideIn();
+        _shownSession = track?.SessionId;
+    }
+
+    void SyncPosition()
+    {
+        var track = _media.Current;
+        if (track == null)
+        {
+            _elapsed.Text = "";
+            _remaining.Text = "";
+            _progress.Set(0, false);
+            return;
+        }
+        var position = track.CurrentPosition;
+        _elapsed.Text = Clock(position);
+        _remaining.Text = track.Duration > TimeSpan.Zero ? "-" + Clock(track.Duration - position) : "";
+        _progress.Set(track.Duration > TimeSpan.Zero ? position.TotalSeconds / track.Duration.TotalSeconds : 0, true);
+    }
+
+    public static string Clock(TimeSpan time)
+    {
+        if (time < TimeSpan.Zero)
+            time = TimeSpan.Zero;
+        return time.TotalHours >= 1 ? $"{(int)time.TotalHours}:{time.Minutes:00}:{time.Seconds:00}" : $"{time.Minutes}:{time.Seconds:00}";
+    }
+
+    void SyncBadge(MediaTrack track)
+    {
+        _badge.Visibility = track == null ? Visibility.Collapsed : Visibility.Visible;
+        _badgeImage.Source = track?.AppIcon;
+        _badgeImage.Visibility = track?.AppIcon != null ? Visibility.Visible : Visibility.Collapsed;
+        _badgeGlyph.Visibility = track?.AppIcon == null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // A new cover pops in on the card and fades in behind the panel; video thumbnails keep their wide shape.
+    void SyncCover(MediaTrack track)
+    {
+        var cover = track?.Cover;
+        if (cover == _shownCover && _coverShownOnce)
+            return;
+        _coverShownOnce = true;
+        _shownCover = cover;
+        if (cover == null)
+        {
+            _cover.Width = CoverSize;
+            _cover.Background = new SolidColorBrush(Color.FromArgb(31, 255, 255, 255));
+            _coverPlaceholder.Visibility = Visibility.Visible;
+            _backdrop.Visibility = Visibility.Collapsed;
+            _backdropImage.Source = null;
+            return;
+        }
+        double aspect = Math.Clamp((double)cover.PixelWidth / Math.Max(1, cover.PixelHeight), 1, MaxCoverAspect);
+        _cover.Width = Math.Round(CoverSize * aspect);
+        _cover.Background = new ImageBrush(cover) { Stretch = Stretch.UniformToFill };
+        _coverPlaceholder.Visibility = Visibility.Collapsed;
+
+        var pop = new DoubleAnimation(0.88, 1, TimeSpan.FromMilliseconds(380))
+        {
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.4 },
+        };
+        _coverPop.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        _coverPop.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+        _cover.BeginAnimation(OpacityProperty, new DoubleAnimation(0.3, 1, TimeSpan.FromMilliseconds(260)));
+
+        _backdropImage.Source = cover;
+        double brightness = Math.Min(0.6, 0.3 / Math.Max(track.CoverLuminance, 0.01));
+        _backdropShade.Opacity = Math.Max(0.4, 1 - brightness);
+        _backdrop.Visibility = Visibility.Visible;
+        _backdropImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420)));
+    }
+
+    void SyncPlayerTabs()
+    {
+        var players = _media.Players;
+        _playerTabs.Children.Clear();
+        if (players.Count < 2)
+            return;
+        foreach (var player in players)
+        {
+            bool shown = player.SessionId == _media.Current?.SessionId;
+            FrameworkElement icon = player.AppIcon != null
+                ? new Image { Source = player.AppIcon, Width = 14, Height = 14 }
+                : Icons.Glyph(Icons.Music, 12, Brushes.White);
+            var tab = new Button
+            {
+                Style = (Style)Application.Current.FindResource("IconButton"),
+                Width = 26,
+                Height = 26,
+                Margin = new Thickness(6, 0, 0, 0),
+                Content = icon,
+                ToolTip = player.AppName,
+                Opacity = shown ? 1 : 0.6,
+                Background = new SolidColorBrush(Color.FromArgb(shown ? (byte)72 : (byte)20, 255, 255, 255)),
+            };
+            string id = player.SessionId;
+            tab.Click += (_, _) => _media.Choose(id);
+            _playerTabs.Children.Add(tab);
+        }
+    }
+
+    // Switching players slides the card in from the side.
+    void SlideIn()
+    {
+        var shift = RenderTransform as TranslateTransform ?? new TranslateTransform();
+        RenderTransform = shift;
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(40, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
+    }
+
+    void SyncVolume()
+    {
+        _volumeBox.Visibility = _audio.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
+        double level = _audio.IsMuted ? 0 : _audio.Volume;
+        if (!_volume.IsDragging)
+            _volume.Value = level;
+        SyncMuteGlyph(level);
+    }
+
+    void SyncMuteGlyph(double level)
+    {
+        _muteGlyph.Text = level <= 0 ? Icons.Mute : level < 0.34 ? Icons.VolumeLow : level < 0.67 ? Icons.VolumeMid : Icons.VolumeHigh;
+        _muteButton.ToolTip = _audio.IsMuted ? "Unmute" : "Mute";
+    }
+
+    public void Dispose()
+    {
+        _positionTimer.Stop();
+        _media.Changed -= Sync;
+    }
 }

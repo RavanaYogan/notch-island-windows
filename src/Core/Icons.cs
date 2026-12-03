@@ -10,6 +10,7 @@ namespace NotchIsland.Core;
 public static class Icons
 {
     public const string Music = "";
+    public const string Calendar = "";
     public const string Timer = "";
     public const string Clipboard = "";
     public const string Play = "";

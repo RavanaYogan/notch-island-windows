@@ -9,12 +9,12 @@ public readonly record struct SpringSpec(double Response, double DampingFraction
     public double Stiffness => Math.Pow(2 * Math.PI / Response, 2);
     public double Damping => 4 * Math.PI * DampingFraction / Response;
 
-    // Opening is lively with a small overshoot, closing is quick and settles without bouncing.
-    public static readonly SpringSpec Open = new(0.42, 0.74);
-    public static readonly SpringSpec Close = new(0.34, 0.96);
-    public static readonly SpringSpec Fade = new(0.28, 1.0);
-    public static readonly SpringSpec Snappy = new(0.22, 0.86);
-    public static readonly SpringSpec Pop = new(0.36, 0.55);
+    // Opening is lively with a small overshoot, closing is quick and settles without bouncing; the content fade is
+    // a little faster than the shape and never overshoots.
+    public static readonly SpringSpec Open = new(0.363, 0.72);
+    public static readonly SpringSpec Close = new(0.346, 0.97);
+    public static readonly SpringSpec Fade = new(0.30, 1.0);
+    public static readonly SpringSpec Panel = new(0.22, 1.0);
 }
 
 public sealed class Spring
