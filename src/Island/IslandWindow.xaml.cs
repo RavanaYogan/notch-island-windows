@@ -702,7 +702,7 @@ public partial class IslandWindow : Window, IIslandHost
         _pillEqualizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double equalizer = PillEqualizerSlot.Visibility == Visibility.Visible ? 10 + _pillEqualizer.DesiredSize.Width : 0;
         // Left inset, cover and its gap, title, gap and clock, equaliser, right inset.
-        double needed = 6 + 24 + 10 + title + 10 + time + equalizer + 14 + 4;
+        double needed = 6 + PillCover.Width + 10 + title + 10 + time + equalizer + 14 + 4;
         double width = Math.Clamp(Math.Ceiling(needed), MediaPillMinWidth, MediaPillMaxWidth);
         if (Math.Abs(width - _mediaPillWidth) < 0.5)
             return;
@@ -964,6 +964,10 @@ public partial class IslandWindow : Window, IIslandHost
         if (coverKey != _pillCoverSource)
         {
             _pillCoverSource = coverKey;
+            // Video thumbnails keep their wide shape, so the whole picture shows instead of a dark middle slice.
+            double aspect = track.Cover != null ? Math.Clamp((double)track.Cover.PixelWidth / Math.Max(1, track.Cover.PixelHeight), 1, 16.0 / 9.0) : 1;
+            PillCover.Width = Math.Round(PillCover.Height * aspect);
+            PillCover.CornerRadius = new CornerRadius(aspect > 1.2 ? 6 : 7);
             if (track.Cover != null)
                 PillCover.Background = new ImageBrush(track.Cover) { Stretch = Stretch.UniformToFill };
             else if (track.AppIcon != null)

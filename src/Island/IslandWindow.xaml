@@ -54,7 +54,7 @@
             <Grid x:Name="MediaPillLayer" Height="34" VerticalAlignment="Top" HorizontalAlignment="Center">
                 <DockPanel x:Name="MediaPillContent" LastChildFill="True" VerticalAlignment="Center">
                     <Border x:Name="PillCover" DockPanel.Dock="Left" Width="24" Height="24" CornerRadius="7" Margin="0,0,10,0"
-                            Background="#33FFFFFF" RenderTransformOrigin="0.5,0.5">
+                            Background="#33FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="0.8" RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform><ScaleTransform x:Name="PillCoverScale"/></Border.RenderTransform>
                     </Border>
                     <ContentControl x:Name="PillEqualizerSlot" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0" Focusable="False"/>

@@ -11,8 +11,8 @@ using NotchIsland.Views.Media;
 
 namespace NotchIsland.Views;
 
-// Quick settings in the open notch: Wi-Fi, Bluetooth, dark mode and Settings tiles; tall rounded volume and
-// brightness sliders of their own beside them; the battery; and lock, sleep, restart and shut down. Restart and shut down ask for a second tap.
+// Quick settings in the open notch: Wi-Fi, Bluetooth, dark mode and Settings tiles; slim upright volume and
+// brightness sliders beside them; the battery; and lock, sleep, restart and shut down. Restart and shut down ask for a second tap.
 public sealed class ControlCentreView : Grid, IPanelView
 {
     readonly ControlCentreService _controls;
@@ -22,7 +22,7 @@ public sealed class ControlCentreView : Grid, IPanelView
     readonly IIslandHost _host;
 
     readonly Tile _wifi, _bluetooth, _dark, _settings;
-    readonly TextBlock _volumeGlyph = Icons.Glyph(Icons.VolumeHigh, 15);
+    readonly TextBlock _volumeGlyph = Icons.Glyph(Icons.VolumeHigh, 14);
     readonly LevelPill _volume, _brightnessPill;
     readonly TextBlock _battery = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _batteryGlyph = Icons.Glyph(Icons.Battery, 14);
@@ -47,7 +47,7 @@ public sealed class ControlCentreView : Grid, IPanelView
             ControlCentreService.OpenSettings();
             _host.Collapse();
         });
-        var tiles = new UniformGrid { Columns = 2, Rows = 2, Width = 262 };
+        var tiles = new UniformGrid { Columns = 2, Rows = 2 };
         foreach (var (tile, i) in new[] { (_wifi, 0), (_bluetooth, 1), (_dark, 2), (_settings, 3) })
         {
             tile.Margin = new Thickness(i % 2 == 0 ? 0 : 4, i < 2 ? 0 : 4, i % 2 == 0 ? 4 : 0, i < 2 ? 4 : 0);
@@ -56,7 +56,7 @@ public sealed class ControlCentreView : Grid, IPanelView
 
         // Volume and brightness, each a tall rounded slider of its own.
         _volume = new LevelPill(_volumeGlyph, "Volume");
-        _brightnessPill = new LevelPill(Icons.Glyph(Icons.Brightness, 15), "Brightness");
+        _brightnessPill = new LevelPill(Icons.Glyph(Icons.Brightness, 14), "Brightness");
         _volume.ValueChanged += value =>
         {
             _audio.Volume = value;
@@ -67,12 +67,12 @@ public sealed class ControlCentreView : Grid, IPanelView
         _brightnessPill.ValueChanged += value => _brightness.SetLevel(value);
         _volume.Margin = new Thickness(8, 0, 0, 0);
         _brightnessPill.Margin = new Thickness(8, 0, 0, 0);
-        var sliders = new UniformGrid { Rows = 1, Children = { _volume, _brightnessPill } };
+        var sliders = new StackPanel { Orientation = Orientation.Horizontal, Children = { _volume, _brightnessPill } };
 
         var top = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(tiles, Dock.Left);
-        top.Children.Add(tiles);
+        DockPanel.SetDock(sliders, Dock.Right);
         top.Children.Add(sliders);
+        top.Children.Add(tiles);
 
         // Battery and power.
         var battery = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -221,33 +221,35 @@ public sealed class ControlCentreView : Grid, IPanelView
             _batteryGlyph.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
     }
 
-    // A tall rounded slider like a phone's control centre: it fills from the bottom with the level, the icon sits at
-    // the foot and the percentage at the top. Drag or click anywhere on it, or scroll over it.
+    // A slim upright slider in the style of Samsung's quick panel: a narrow rounded track that fills from the bottom
+    // in the accent colour, with its icon at the foot. Drag or click anywhere on it, or scroll over it; the level
+    // shows in its tooltip.
     sealed class LevelPill : Border
     {
-        const double Radius = 20;
+        const double TrackWidth = 36;
+        const double Radius = 12;
         readonly Border _fill;
-        readonly TextBlock _percent = new() { FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
         readonly TextBlock _icon;
+        readonly string _name;
         readonly RectangleGeometry _shape = new() { RadiusX = Radius, RadiusY = Radius };
         double _value;
         bool _dragging;
 
-        public LevelPill(TextBlock icon, string tip)
+        public LevelPill(TextBlock icon, string name)
         {
+            _name = name;
+            Width = TrackWidth;
             CornerRadius = new CornerRadius(Radius);
             SetResourceReference(BackgroundProperty, "Card");
             Cursor = System.Windows.Input.Cursors.Hand;
-            ToolTip = tip;
             Clip = _shape;
             _fill = new Border { VerticalAlignment = VerticalAlignment.Bottom, Height = 0 };
-            _fill.SetResourceReference(Border.BackgroundProperty, "Fg");
+            _fill.SetResourceReference(Border.BackgroundProperty, "Accent");
             _icon = icon;
             icon.HorizontalAlignment = HorizontalAlignment.Center;
             icon.VerticalAlignment = VerticalAlignment.Bottom;
-            icon.Margin = new Thickness(0, 0, 0, 13);
-            Typography.SetNumeralAlignment(_percent, FontNumeralAlignment.Tabular);
-            Child = new Grid { Children = { _fill, _percent, _icon } };
+            icon.Margin = new Thickness(0, 0, 0, 12);
+            Child = new Grid { Children = { _fill, _icon } };
             SizeChanged += (_, _) =>
             {
                 _shape.Rect = new Rect(0, 0, ActualWidth, ActualHeight);
@@ -268,18 +270,17 @@ public sealed class ControlCentreView : Grid, IPanelView
             }
         }
 
-        // The icon and the percentage turn dark once the white fill reaches them, so they stay readable.
+        // The icon turns white once the accent fill reaches it.
         void Show(double value)
         {
             _value = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 1);
-            double height = ActualHeight;
-            double filled = Math.Round(height * _value);
+            double filled = Math.Round(ActualHeight * _value);
             _fill.Height = filled;
-            _percent.Text = $"{Math.Round(_value * 100)}%";
-            bool iconCovered = filled > 24;
-            bool percentCovered = filled > height - 26;
-            _icon.SetResourceReference(TextBlock.ForegroundProperty, iconCovered ? "Bg" : "Fg");
-            _percent.SetResourceReference(TextBlock.ForegroundProperty, percentCovered ? "Bg" : "Fg2");
+            ToolTip = $"{_name} {Math.Round(_value * 100)}%";
+            if (filled > 22)
+                _icon.Foreground = Brushes.White;
+            else
+                _icon.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
         }
 
         protected override void OnMouseLeftButtonDown(System.Windows.Input.MouseButtonEventArgs e)
