@@ -65,6 +65,9 @@ public sealed class MediaService : IDisposable
         public GlobalSystemMediaTransportControlsSession Session;
         public MediaTrack Track;
         public string CoverKey;
+        // Fingerprint of the picture shown, so a changed picture under the same title is noticed.
+        public string CoverHash;
+        public int CoverRetries;
         public BitmapSource Cover;
         public Color? Tint;
         public Color? Glow;
@@ -202,20 +205,49 @@ public sealed class MediaService : IDisposable
                     string coverKey = $"{title}\u0001{artist}\u0001{album}";
                     if (coverKey != entry.CoverKey)
                     {
+                        // Another song or video: the old picture must not linger on it.
                         entry.CoverKey = coverKey;
+                        entry.CoverHash = null;
+                        entry.CoverRetries = 0;
                         entry.Cover = null;
                         entry.Tint = null;
                         entry.Glow = null;
                         entry.Luminance = 0.5;
-                        if (read.Thumbnail != null)
+                    }
+                    // Browsers send the title first and the artwork a moment later, sometimes still the previous
+                    // video's at first, and swap it without changing the title. So the picture is read every time
+                    // and taken whenever it differs from the one shown.
+                    bool pictureMissing = read.Thumbnail != null;
+                    if (read.Thumbnail != null)
+                    {
+                        byte[] bytes = null;
+                        try
                         {
-                            var cover = await LoadCoverAsync(read.Thumbnail).WaitAsync(CallLimit);
-                            if (cover != null && entry.CoverKey == coverKey)
+                            bytes = await ReadPictureAsync(read.Thumbnail).WaitAsync(CallLimit);
+                        }
+                        catch (Exception e)
+                        {
+                            Log.Warn($"reading a cover failed: {e.GetType().Name} {e.Message}");
+                        }
+                        if (bytes != null && bytes.Length > 0)
+                        {
+                            string hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(bytes));
+                            if (hash == entry.CoverHash)
+                                pictureMissing = false;
+                            else if (DecodeCover(bytes) is BitmapSource cover)
                             {
+                                entry.CoverHash = hash;
                                 entry.Cover = cover;
                                 (entry.Tint, entry.Glow, entry.Luminance) = TintOf(cover);
+                                pictureMissing = false;
                             }
                         }
+                    }
+                    // A picture that could not be read is tried again shortly, a few times.
+                    if (pictureMissing && entry.Cover == null && entry.CoverRetries < 3)
+                    {
+                        entry.CoverRetries++;
+                        _ = Task.Delay(1500).ContinueWith(_ => Queue(id, properties: true));
                     }
                 }
             }
@@ -223,13 +255,15 @@ public sealed class MediaService : IDisposable
             var state = await Call(() =>
             {
                 var playback = session.GetPlaybackInfo();
+                // A session that is closing can answer without a timeline.
                 var timeline = session.GetTimelineProperties();
                 return (
                     Playing: playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
                     CanPrevious: playback?.Controls?.IsPreviousEnabled ?? false,
                     CanNext: playback?.Controls?.IsNextEnabled ?? false,
                     CanPosition: playback?.Controls?.IsPlaybackPositionEnabled ?? false,
-                    timeline.StartTime, timeline.EndTime, timeline.Position, timeline.LastUpdatedTime);
+                    StartTime: timeline?.StartTime ?? TimeSpan.Zero, EndTime: timeline?.EndTime ?? TimeSpan.Zero,
+                    Position: timeline?.Position ?? TimeSpan.Zero, LastUpdatedTime: timeline?.LastUpdatedTime ?? default);
             });
             if (state.Playing)
                 entry.LastPlayedAt = DateTime.UtcNow;
@@ -439,27 +473,31 @@ public sealed class MediaService : IDisposable
 
     // ---------------------------------------------------------------- Covers and colours
 
-    static async Task<BitmapSource> LoadCoverAsync(Windows.Storage.Streams.IRandomAccessStreamReference reference)
+    static async Task<byte[]> ReadPictureAsync(Windows.Storage.Streams.IRandomAccessStreamReference reference)
+    {
+        using var winStream = await reference.OpenReadAsync();
+        using var stream = winStream.AsStreamForRead();
+        var memory = new MemoryStream();
+        await stream.CopyToAsync(memory);
+        return memory.ToArray();
+    }
+
+    static BitmapSource DecodeCover(byte[] bytes)
     {
         try
         {
-            using var winStream = await reference.OpenReadAsync();
-            using var stream = winStream.AsStreamForRead();
-            var memory = new MemoryStream();
-            await stream.CopyToAsync(memory);
-            memory.Position = 0;
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.DecodePixelHeight = 320;
-            image.StreamSource = memory;
+            image.StreamSource = new MemoryStream(bytes);
             image.EndInit();
             image.Freeze();
             return TrimLetterbox(image);
         }
         catch (Exception e)
         {
-            Log.Warn($"loading a cover failed: {e.Message}");
+            Log.Warn($"decoding a cover failed: {e.Message}");
             return null;
         }
     }
