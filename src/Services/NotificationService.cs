@@ -1,0 +1,241 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Threading;
+using NotchIsland.Core;
+using NotchIsland.Interop;
+using Windows.UI.Notifications;
+using Windows.UI.Notifications.Management;
+
+namespace NotchIsland.Services;
+
+public sealed class NotificationItem
+{
+    public uint Id { get; init; }
+    public string AppId { get; init; } = "";
+    public string AppName { get; init; } = "";
+    public ImageSource AppIcon { get; init; }
+    public string Title { get; init; } = "";
+    public string Body { get; init; } = "";
+    public DateTime Time { get; init; } = DateTime.Now;
+}
+
+public enum NotificationAccess { Unknown, Allowed, Denied, Unavailable }
+
+// The toasts in the Windows notification centre, read through the system notification listener. New ones are
+// announced so the notch can pop them; each carries the icon of the app that sent it.
+public sealed class NotificationService : IDisposable
+{
+    const int PollMs = 1500;
+
+    readonly Dispatcher _ui;
+    readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(PollMs) };
+    UserNotificationListener _listener;
+    readonly HashSet<uint> _known = new();
+    readonly HashSet<uint> _unread = new();
+    bool _first = true;
+    bool _reading;
+
+    public NotificationService(Dispatcher ui)
+    {
+        _ui = ui;
+        _poll.Tick += async (_, _) => await ReadAsync();
+    }
+
+    // Newest first.
+    public IReadOnlyList<NotificationItem> Items { get; private set; } = Array.Empty<NotificationItem>();
+    public int UnreadCount => _unread.Count;
+    public NotificationAccess Access { get; private set; }
+
+    public event Action Changed;
+    public event Action<NotificationItem> Arrived;
+
+    public async void Start()
+    {
+        try
+        {
+            _listener = UserNotificationListener.Current;
+            var status = await _listener.RequestAccessAsync();
+            Access = status == UserNotificationListenerAccessStatus.Allowed ? NotificationAccess.Allowed : NotificationAccess.Denied;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"opening the notification listener failed: {e.Message}");
+            Access = NotificationAccess.Unavailable;
+        }
+        Changed?.Invoke();
+        if (Access != NotificationAccess.Allowed)
+            return;
+        await ReadAsync();
+        // The change event is not delivered to desktop apps on every Windows build, so the list is also polled.
+        try
+        {
+            _listener.NotificationChanged += (_, _) => _ui.BeginInvoke(async () => await ReadAsync());
+        }
+        catch
+        {
+        }
+        _poll.Start();
+    }
+
+    // Asking again after the user switched access on in Settings.
+    public void Retry()
+    {
+        if (Access != NotificationAccess.Allowed)
+            Start();
+    }
+
+    async Task ReadAsync()
+    {
+        if (_listener == null || _reading)
+            return;
+        _reading = true;
+        try
+        {
+            var toasts = await _listener.GetNotificationsAsync(NotificationKinds.Toast);
+            var items = new List<NotificationItem>();
+            foreach (var toast in toasts)
+            {
+                var item = ItemOf(toast);
+                if (item != null)
+                    items.Add(item);
+            }
+            items.Sort((a, b) => b.Time.CompareTo(a.Time));
+
+            var ids = items.Select(i => i.Id).ToHashSet();
+            bool changed = ids.Count != _known.Count || !ids.SetEquals(_known);
+            var arrived = _first ? new List<NotificationItem>() : items.Where(i => !_known.Contains(i.Id)).ToList();
+            _known.Clear();
+            _known.UnionWith(ids);
+            _unread.IntersectWith(ids);
+            foreach (var item in arrived)
+                _unread.Add(item.Id);
+            _first = false;
+            if (!changed)
+                return;
+            Items = items;
+            Changed?.Invoke();
+            // The newest of a burst is announced; the others are in the list.
+            if (arrived.Count > 0)
+                Arrived?.Invoke(arrived.OrderByDescending(i => i.Time).First());
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"reading notifications failed: {e.Message}");
+        }
+        finally
+        {
+            _reading = false;
+        }
+    }
+
+    static NotificationItem ItemOf(UserNotification toast)
+    {
+        try
+        {
+            var binding = toast.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
+            var texts = binding?.GetTextElements().Select(t => t.Text).Where(t => !string.IsNullOrWhiteSpace(t)).ToList() ?? new List<string>();
+            string appId = "", appName = "";
+            try
+            {
+                appId = toast.AppInfo?.AppUserModelId ?? "";
+                appName = toast.AppInfo?.DisplayInfo?.DisplayName ?? "";
+            }
+            catch
+            {
+            }
+            if (string.IsNullOrEmpty(appName))
+                appName = appId.Split('!', '\\').LastOrDefault() ?? "";
+            return new NotificationItem
+            {
+                Id = toast.Id,
+                AppId = appId,
+                AppName = appName,
+                AppIcon = ShellIcons.ForApp(appId),
+                Title = texts.ElementAtOrDefault(0) ?? appName,
+                Body = string.Join("\n", texts.Skip(1)),
+                Time = toast.CreationTime.LocalDateTime,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public void MarkAllRead()
+    {
+        if (_unread.Count == 0)
+            return;
+        _unread.Clear();
+        Changed?.Invoke();
+    }
+
+    public void Dismiss(NotificationItem item)
+    {
+        try
+        {
+            _listener?.RemoveNotification(item.Id);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"dismissing a notification failed: {e.Message}");
+        }
+        Forget(i => i.Id == item.Id);
+    }
+
+    public void ClearAll()
+    {
+        try
+        {
+            _listener?.ClearNotifications();
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"clearing notifications failed: {e.Message}");
+        }
+        Forget(_ => true);
+    }
+
+    void Forget(Func<NotificationItem, bool> match)
+    {
+        var gone = Items.Where(match).Select(i => i.Id).ToList();
+        if (gone.Count == 0)
+            return;
+        Items = Items.Where(i => !match(i)).ToList();
+        _known.ExceptWith(gone);
+        _unread.ExceptWith(gone);
+        Changed?.Invoke();
+    }
+
+    // Brings the sending app forward; toasts' own click actions are not reachable from outside the app.
+    public void Open(NotificationItem item)
+    {
+        if (string.IsNullOrEmpty(item.AppId))
+            return;
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"shell:AppsFolder\\{item.AppId}") { UseShellExecute = true });
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"opening {item.AppId} failed: {e.Message}");
+        }
+    }
+
+    public static void OpenSettings()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:privacy-notifications") { UseShellExecute = true });
+        }
+        catch
+        {
+        }
+    }
+
+    public void Dispose() => _poll.Stop();
+}

@@ -64,6 +64,7 @@ public partial class IslandWindow : Window, IIslandHost
     readonly Spring _light = new(0);
     readonly Spring _crossfade = new(1);
     readonly Spring _panelFade = new(1);
+    readonly Spring _pillBackdrop = new(0);
     readonly Dictionary<Mode, Layer> _layers = new();
     readonly SolidColorBrush _surfaceBrush = new(Colors.Black);
     readonly ResourceDictionary _darkPanel = new() { Source = new Uri("pack://application:,,,/src/Themes/Dark.xaml") };
@@ -96,7 +97,19 @@ public partial class IslandWindow : Window, IIslandHost
 
     // Tabs of the open panel
     MediaView _mediaView;
-    CalendarStripView _calendarView;
+    NotificationsView _notificationsView;
+    readonly NotificationService _notifications;
+    readonly System.Windows.Shapes.Ellipse _unreadDot = new()
+    {
+        Width = 8,
+        Height = 8,
+        Fill = StateColors.Critical,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, -3, -3, 0),
+        Visibility = Visibility.Collapsed,
+        IsHitTestVisible = false,
+    };
     readonly List<(ToggleButton Tab, FrameworkElement View)> _tabs = new();
     FrameworkElement _shownView;
     FrameworkElement _pendingView;
@@ -108,6 +121,7 @@ public partial class IslandWindow : Window, IIslandHost
         _settings = settings;
         InitializeComponent();
         _media = new MediaService(Dispatcher);
+        _notifications = new NotificationService(Dispatcher);
         Surface.Fill = _surfaceBrush;
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
         ExpandedLayer.Width = NotchSettings.PanelWidths[settings.GetString("panelWidth")];
@@ -181,6 +195,16 @@ public partial class IslandWindow : Window, IIslandHost
         ActivityTitle.Text = activity.Title;
         ActivityValue.Text = activity.Value;
         ActivityTrackSlot.Visibility = activity.Level.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        // Without a title the level bar takes the whole width: icon, bar, value.
+        bool barOnly = string.IsNullOrEmpty(activity.Title);
+        ActivityTitle.Visibility = barOnly ? Visibility.Collapsed : Visibility.Visible;
+        double layerWidth = MediaLoaded ? MediaPillWidth : ActivityWidth;
+        ActivityLayer.Width = layerWidth;
+        _activityBar.Width = barOnly ? layerWidth - 36 - 28 - 44 - 20 : ActivityBarWidth;
+        if (barOnly)
+            _activityBar.Background = new SolidColorBrush(Color.FromArgb(64, 255, 255, 255));
+        else
+            _activityBar.SetResourceReference(BackgroundProperty, "Track");
         if (activity.Level is double level)
         {
             _activityBar.SetFillBrush(activity.LevelBrush);
@@ -320,28 +344,27 @@ public partial class IslandWindow : Window, IIslandHost
     void BuildTabs()
     {
         _mediaView = new MediaView(this, _media);
-        _calendarView = new CalendarStripView();
+        _notificationsView = new NotificationsView(this, _notifications);
         BackdropHost.Children.Add(_mediaView.Backdrop);
 
-        AddTab("Media", Icons.Music, _mediaView);
-        AddTab("Calendar", Icons.Calendar, _calendarView);
+        AddTab("Media", Icons.Glyph(Icons.Music, 15), _mediaView);
+        var bell = new Grid { Children = { Icons.PathIcon(Icons.Notifications, 16), _unreadDot } };
+        AddTab("Notifications", bell, _notificationsView);
         _tabs[0].Tab.IsChecked = true;
         _shownView = _mediaView;
         _mediaView.Visibility = Visibility.Visible;
         _mediaView.Opacity = 1;
     }
 
-    void AddTab(string name, string glyph, FrameworkElement view)
+    // Tabs are round icon buttons; the shown one wears the accent.
+    void AddTab(string name, FrameworkElement icon, FrameworkElement view)
     {
-        var label = new StackPanel { Orientation = Orientation.Horizontal };
-        label.Children.Add(new TextBlock { Text = glyph, Style = (Style)FindResource("Glyph"), FontSize = 12, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
-        label.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
         var tab = new ToggleButton
         {
-            Style = (Style)FindResource("TabButton"),
-            Content = label,
-            Padding = new Thickness(12, 6, 14, 6),
-            Margin = new Thickness(_tabs.Count == 0 ? 0 : 6, 0, 0, 0),
+            Style = (Style)FindResource("HeaderButton"),
+            Content = icon,
+            ToolTip = name,
+            Margin = new Thickness(_tabs.Count == 0 ? 0 : 10, 0, 0, 0),
         };
         // A tab cannot be unchecked by clicking it again; picking another one switches.
         tab.Click += (_, _) =>
@@ -402,19 +425,24 @@ public partial class IslandWindow : Window, IIslandHost
 
         _settings.Changed += OnSettingChanged;
         _media.Changed += OnMediaChanged;
+        _notifications.Changed += () => _unreadDot.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _notifications.Arrived += OnNotificationArrived;
         _audio.Changed += own => Dispatcher.BeginInvoke(() => OnVolumeChanged(own));
     }
 
     // Services start once the window exists, so their first events find everything ready.
     public void StartServices()
     {
-        try
+        foreach (var start in new Action[] { _media.Start, _notifications.Start })
         {
-            _media.Start();
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"starting the media service failed: {e.Message}");
+            try
+            {
+                start();
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"starting a service failed: {e.Message}");
+            }
         }
     }
 
@@ -493,15 +521,21 @@ public partial class IslandWindow : Window, IIslandHost
             Mode.Slim => (Math.Round(pill * 0.62), SlimHeight, SlimHeight / 2, 4),
             Mode.Media => (MediaPillWidth, MediaPillHeight, MediaRadius, CompactEar),
             Mode.Alert => (AlertWidth, AlertHeight, OpenRadius, OpenEar),
-            Mode.Activity => (ActivityWidth, PillHeight, CompactRadius, CompactEar),
+            Mode.Activity => MediaLoaded ? (MediaPillWidth, MediaPillHeight, MediaRadius, CompactEar) : (ActivityWidth, PillHeight, CompactRadius, CompactEar),
             Mode.Expanded => (ExpandedLayer.Width, Math.Max(PillHeight, ExpandedLayer.ActualHeight), OpenRadius, OpenEar),
             _ => (pill, PillHeight, CompactRadius, CompactEar),
         };
     }
 
+    // A track is loaded (or just went away): the closed pill wears the cover's colours.
+    bool MediaLoaded => _mediaPillWanted && (_media.Current != null || _mediaGrace.IsEnabled);
+
     void Retarget(bool snap = false)
     {
         var (width, height, radius, ear) = TargetOf(_mode);
+        _pillBackdrop.Target = MediaLoaded && _mode is Mode.Media or Mode.Activity ? 1 : 0;
+        if (snap)
+            _pillBackdrop.Snap(_pillBackdrop.Target);
         CatchZone.Width = width + 80;
         CatchZone.Height = 12;
         _width.Target = width;
@@ -544,6 +578,7 @@ public partial class IslandWindow : Window, IIslandHost
         moving |= _ear.Step(dt, SpringSpec.Fade);
         moving |= _light.Step(dt, SpringSpec.Fade);
         moving |= _crossfade.Step(dt, SpringSpec.Fade);
+        moving |= _pillBackdrop.Step(dt, SpringSpec.Fade);
 
         // Outgoing content is gone within the first third; incoming content fades in at once and drifts up.
         double p = Math.Clamp(_crossfade.Value, 0, 1);
@@ -692,7 +727,7 @@ public partial class IslandWindow : Window, IIslandHost
             (view as IPanelView)?.SetActive(open && view == _shownView);
     }
 
-    // In light mode the calendar tab turns white; the closed pill, alerts and the media card stay black.
+    // In light mode the notifications tab turns white; the closed pill, alerts and the media card stay black.
     void SyncPanelStyle()
     {
         string style = _settings.GetString("panelStyle");
@@ -728,6 +763,7 @@ public partial class IslandWindow : Window, IIslandHost
         if (_mode is Mode.Compact or Mode.Slim or Mode.Media)
             SetMode(RestingMode());
         SyncPillEqualizer();
+        Retarget();
     }
 
     void SyncMediaPill(MediaTrack track)
@@ -757,33 +793,43 @@ public partial class IslandWindow : Window, IIslandHost
             PillCoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
             PillCoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
         }
-        SetGlow(track.Glow);
+        SetPillBackdrop(track);
         _pillEqualizer.Tint = track.Tint ?? Colors.White;
     }
 
-    // The pill glows in the cover's colour: strongest behind the cover, fading toward the equaliser.
-    void SetGlow(Color? glow)
+    // The pill shows the blurred cover; without a cover it glows in a flat colour from the player.
+    void SetPillBackdrop(MediaTrack track)
     {
-        var c = glow ?? Color.FromRgb(0x3a, 0x3a, 0x3c);
-        void To(GradientStop stop, double alpha)
+        var cover = track?.Cover;
+        if (PillBackdropImage.Source != cover)
         {
-            var color = Color.FromArgb((byte)Math.Round(255 * alpha), c.R, c.G, c.B);
-            stop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(color, TimeSpan.FromMilliseconds(500)));
+            PillBackdropImage.Source = cover;
+            PillBackdropImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(500)));
         }
-        To(GlowLeft, glow == null ? 0.25 : 0.62);
-        To(GlowMiddle, glow == null ? 0.12 : 0.36);
-        To(GlowRight, glow == null ? 0.08 : 0.24);
+        var c = track?.Glow ?? Color.FromRgb(0x3a, 0x3a, 0x3c);
+        PillBackdropFill.Fill = new SolidColorBrush(Color.FromArgb(cover == null ? (byte)150 : (byte)255, c.R, c.G, c.B));
     }
 
-    // The glow and content span the island's live width, so they follow the spring instead of popping.
+    // The pill's backdrop and media content span the island's live size, so they follow the spring instead of
+    // popping to the final size.
     void SyncMediaGlowSize()
     {
-        if (MediaPillLayer.Visibility != Visibility.Visible)
-            return;
         double ear = Math.Max(0, _ear.Value);
-        MediaPillLayer.Width = Math.Max(0, _width.Value + 2 * ear);
-        MediaPillLayer.Height = Math.Max(0, _height.Value);
-        MediaPillContent.Margin = new Thickness(ear + 6, 0, ear + 14, 0);
+        double width = Math.Max(0, _width.Value + 2 * ear), height = Math.Max(0, _height.Value);
+        double backdrop = Math.Clamp(_pillBackdrop.Value, 0, 1);
+        PillBackdrop.Opacity = backdrop;
+        PillBackdrop.Visibility = backdrop > 0.001 ? Visibility.Visible : Visibility.Hidden;
+        if (backdrop > 0.001)
+        {
+            PillBackdrop.Width = width;
+            PillBackdrop.Height = height;
+        }
+        if (MediaPillLayer.Visibility == Visibility.Visible)
+        {
+            MediaPillLayer.Width = width;
+            MediaPillLayer.Height = height;
+            MediaPillContent.Margin = new Thickness(ear + 6, 0, ear + 14, 0);
+        }
     }
 
     void SyncPillEqualizer()
@@ -797,6 +843,24 @@ public partial class IslandWindow : Window, IIslandHost
     void ApplyEqualizerLook() =>
         _pillEqualizer.SetLook(_settings.GetString("equalizerStyle"), _settings.GetString("equalizerSize"),
             NotchSettings.MotionSpeeds[_settings.GetString("equalizerSpeed")]);
+
+    // ---------------------------------------------------------------- Notifications
+
+    // A new notification pops the notch open briefly with the sending app's icon, unless the list is already on
+    // screen or alerts are off.
+    void OnNotificationArrived(NotificationItem item)
+    {
+        if (item == null || !_settings.GetBool("alerts") || !IsVisible)
+            return;
+        if (_mode == Mode.Expanded && _shownView == _notificationsView)
+        {
+            _notifications.MarkAllRead();
+            return;
+        }
+        string detail = string.IsNullOrWhiteSpace(item.Body) ? item.AppName : item.Body.Replace('\n', ' ');
+        ShowAlert(new AlertInfo(null, item.Title, detail, 5, Image: item.AppIcon,
+            PathIcon: item.AppIcon == null ? Icons.Notifications : null));
+    }
 
     // ---------------------------------------------------------------- Clock, volume, activities
 
@@ -819,7 +883,7 @@ public partial class IslandWindow : Window, IIslandHost
             return;
         double level = _audio.IsMuted ? 0 : _audio.Volume;
         string glyph = level <= 0 ? Icons.Mute : level < 0.34 ? Icons.VolumeLow : level < 0.67 ? Icons.VolumeMid : Icons.VolumeHigh;
-        ShowActivity(new ActivityInfo(glyph, _audio.IsMuted ? "Muted" : "Volume", $"{Math.Round(_audio.Volume * 100)}%", level, 1.5));
+        ShowActivity(new ActivityInfo(glyph, "", $"{Math.Round(_audio.Volume * 100)}%", level, 1.5, LevelBrush: Brushes.White));
     }
 
     void PopActivityIcon()
@@ -904,7 +968,7 @@ public partial class IslandWindow : Window, IIslandHost
     // ---------------------------------------------------------------- Offscreen snapshots (--snapshot)
 
     // Renders one state of the island to a PNG without showing a window: "compact", "pill" (the media pill),
-    // "media" or "calendar". Used to check layouts while developing.
+    // "media" or "notifications". Used to check layouts while developing.
     public bool ForceLightPanel { get; set; }
 
     public void PrepareSnapshot(string target)
@@ -921,14 +985,16 @@ public partial class IslandWindow : Window, IIslandHost
                 else
                 {
                     PillTitle.Text = "Nothing playing";
-                    SetGlow(Color.FromRgb(0xd8, 0x4a, 0x1b));
+                    PillBackdropFill.Fill = new SolidColorBrush(Color.FromRgb(0xd8, 0x4a, 0x1b));
+                    _mediaPillWanted = true;
+                    _mediaGrace.Start();
                 }
                 PillEqualizerSlot.Visibility = Visibility.Visible;
                 SetMode(Mode.Media);
                 break;
             default:
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target == "calendar" ? (FrameworkElement)_calendarView : _mediaView));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target == "notifications" ? (FrameworkElement)_notificationsView : _mediaView));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
@@ -958,12 +1024,8 @@ public partial class IslandWindow : Window, IIslandHost
             layer.Element.Visibility = shown ? Visibility.Visible : Visibility.Hidden;
             layer.Shift.Y = 0;
         }
-        foreach (var stop in new[] { GlowLeft, GlowMiddle, GlowRight })
-        {
-            var color = stop.Color;
-            stop.BeginAnimation(GradientStop.ColorProperty, null);
-            stop.Color = color;
-        }
+        PillBackdropImage.BeginAnimation(OpacityProperty, null);
+        PillBackdropImage.Opacity = 1;
         _light.Snap(_light.Target);
         SyncMediaGlowSize();
         ApplyGeometry();
@@ -1006,7 +1068,7 @@ public partial class IslandWindow : Window, IIslandHost
     {
         base.OnClosed(e);
         _screen?.Dispose();
-        foreach (var disposable in new IDisposable[] { _mediaView, _media })
+        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications })
         {
             try
             {

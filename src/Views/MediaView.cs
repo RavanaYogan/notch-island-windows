@@ -17,7 +17,7 @@ using NotchIsland.Views.Media;
 
 namespace NotchIsland.Views;
 
-// The media card of the open notch: cover, title and artist, a wavy progress line, transport controls, volume and
+// The media card of the open notch: cover, title and artist, a flowing dotted progress line, transport controls, volume and
 // a tab per player. It is always dark, with the cover blurred behind it.
 public sealed class MediaView : Grid, IPanelView, IDisposable
 {
@@ -40,7 +40,7 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
     readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock _artist = new() { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
     readonly EqualizerVisual _cardEqualizer = new();
-    readonly WaveProgress _progress = new();
+    readonly DotProgress _progress = new();
     readonly TextBlock _elapsed = TimeLabel(TextAlignment.Left);
     readonly TextBlock _remaining = TimeLabel(TextAlignment.Right);
     readonly Button _previous, _playPause, _next;
@@ -250,6 +250,7 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _next.ToolTip = has && !track.CanNext ? "Forward 10 seconds" : "Next";
         _progress.Tint = tint;
         _progress.CanSeek = has && track.CanSeek;
+        _progress.IsPlaying = has && track.IsPlaying && _active;
         _cardEqualizer.Tint = tint;
         _cardEqualizer.IsPlaying = has && track.IsPlaying && _active;
         _cardEqualizer.Visibility = has && track.IsPlaying && _host.Settings.GetBool("equalizer") ? Visibility.Visible : Visibility.Hidden;

@@ -17,6 +17,33 @@
 
         <!-- Every mode's content, clipped to the island's shape. -->
         <Grid x:Name="ContentHost">
+            <!-- Behind the closed pill while media is loaded: the cover itself, blown up and blurred, so the notch
+                 takes on the cover's colours. Darker at the top, brightest at the bottom centre. -->
+            <Grid x:Name="PillBackdrop" VerticalAlignment="Top" HorizontalAlignment="Center" ClipToBounds="True"
+                  Opacity="0" IsHitTestVisible="False">
+                <Rectangle x:Name="PillBackdropFill" Fill="#00000000"/>
+                <Image x:Name="PillBackdropImage" Stretch="UniformToFill" Margin="-70" RenderOptions.BitmapScalingMode="LowQuality">
+                    <Image.Effect><BlurEffect Radius="34" KernelType="Gaussian" RenderingBias="Performance"/></Image.Effect>
+                </Image>
+                <Rectangle>
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Offset="0" Color="#99000000"/>
+                            <GradientStop Offset="0.55" Color="#4D000000"/>
+                            <GradientStop Offset="1" Color="#1A000000"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+                <Rectangle>
+                    <Rectangle.Fill>
+                        <RadialGradientBrush Center="0.5,1" GradientOrigin="0.5,1" RadiusX="0.75" RadiusY="1.6">
+                            <GradientStop Offset="0" Color="#00000000"/>
+                            <GradientStop Offset="1" Color="#66000000"/>
+                        </RadialGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+            </Grid>
+
             <!-- Closed pill: the time -->
             <Grid x:Name="CompactLayer" Height="32" VerticalAlignment="Top">
                 <TextBlock x:Name="CompactTime" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -25,15 +52,6 @@
 
             <!-- Closed pill while media plays: cover | title ... time | equaliser, over a glow in the cover's colour -->
             <Grid x:Name="MediaPillLayer" Height="34" VerticalAlignment="Top" HorizontalAlignment="Center">
-                <Rectangle x:Name="MediaGlow">
-                    <Rectangle.Fill>
-                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                            <GradientStop x:Name="GlowLeft" Offset="0" Color="#00000000"/>
-                            <GradientStop x:Name="GlowMiddle" Offset="0.4" Color="#00000000"/>
-                            <GradientStop x:Name="GlowRight" Offset="1" Color="#00000000"/>
-                        </LinearGradientBrush>
-                    </Rectangle.Fill>
-                </Rectangle>
                 <DockPanel x:Name="MediaPillContent" LastChildFill="True" VerticalAlignment="Center">
                     <Border x:Name="PillCover" DockPanel.Dock="Left" Width="24" Height="24" CornerRadius="7" Margin="0,0,10,0"
                             Background="#33FFFFFF" RenderTransformOrigin="0.5,0.5">
