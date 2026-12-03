@@ -65,6 +65,11 @@
                 </DockPanel>
             </Grid>
 
+            <!-- One-off live events with their own entrance: charger plugged in, headphones connected -->
+            <Grid x:Name="EventLayer" VerticalAlignment="Top" HorizontalAlignment="Center">
+                <ContentControl x:Name="EventSlot" Focusable="False" VerticalAlignment="Stretch" HorizontalAlignment="Stretch"/>
+            </Grid>
+
             <!-- Island alert: icon, title, detail -->
             <Grid x:Name="AlertLayer" Width="420" Height="60" VerticalAlignment="Top" HorizontalAlignment="Center">
                 <StackPanel Orientation="Horizontal" Margin="18,4,18,6" HorizontalAlignment="Center" VerticalAlignment="Center">

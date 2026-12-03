@@ -14,6 +14,7 @@ using NotchIsland.Interop;
 using NotchIsland.Services;
 using NotchIsland.Services.Media;
 using NotchIsland.Views;
+using NotchIsland.Views.Live;
 using NotchIsland.Views.Media;
 
 namespace NotchIsland.Island;
@@ -26,7 +27,7 @@ namespace NotchIsland.Island;
 // third of the crossfade while the new content fades in at once and drifts up into place.
 public partial class IslandWindow : Window, IIslandHost
 {
-    enum Mode { Compact, Slim, Media, Alert, Activity, Expanded }
+    enum Mode { Compact, Slim, Media, Event, Alert, Activity, Expanded }
 
     const double PillHeight = 32;
     const double MediaPillHeight = 34;
@@ -75,7 +76,8 @@ public partial class IslandWindow : Window, IIslandHost
     TimeSpan _lastFrame;
     bool _isTall;
     bool _hovering;
-    bool _hasAlert, _hasActivity;
+    bool _hasAlert, _hasActivity, _hasEvent;
+    double _eventWidth, _eventHeight;
     bool _isLightPanel;
     IntPtr _hwnd;
     IntPtr _previousForeground;
@@ -84,6 +86,7 @@ public partial class IslandWindow : Window, IIslandHost
     readonly DispatcherTimer _hoverTimer = new();
     readonly DispatcherTimer _alertTimer = new();
     readonly DispatcherTimer _activityTimer = new();
+    readonly DispatcherTimer _eventTimer = new();
     readonly DispatcherTimer _clockTimer = new();
     readonly DispatcherTimer _mediaGrace = new() { Interval = TimeSpan.FromMilliseconds(MediaGraceMs) };
 
@@ -91,6 +94,8 @@ public partial class IslandWindow : Window, IIslandHost
     readonly MediaService _media;
     readonly AudioService _audio = AudioService.Default;
     readonly BrightnessService _brightness = new();
+    readonly PowerService _power;
+    readonly BluetoothAudioService _bluetooth;
     DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
     bool _mediaPillWanted;
     object _pillCoverSource;
@@ -123,6 +128,8 @@ public partial class IslandWindow : Window, IIslandHost
         InitializeComponent();
         _media = new MediaService(Dispatcher);
         _notifications = new NotificationService(Dispatcher);
+        _power = new PowerService(Dispatcher);
+        _bluetooth = new BluetoothAudioService(Dispatcher);
         Surface.Fill = _surfaceBrush;
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
         ExpandedLayer.Width = NotchSettings.PanelWidths[settings.GetString("panelWidth")];
@@ -133,6 +140,7 @@ public partial class IslandWindow : Window, IIslandHost
         _layers[Mode.Compact] = new Layer { Element = CompactLayer };
         _layers[Mode.Media] = new Layer { Element = MediaPillLayer };
         _layers[Mode.Alert] = new Layer { Element = AlertLayer };
+        _layers[Mode.Event] = new Layer { Element = EventLayer };
         _layers[Mode.Activity] = new Layer { Element = ActivityLayer };
         _layers[Mode.Expanded] = new Layer { Element = ExpandedLayer };
         foreach (var layer in _layers.Values)
@@ -218,6 +226,25 @@ public partial class IslandWindow : Window, IIslandHost
             SetMode(Mode.Activity);
             PopActivityIcon();
         }
+    }
+
+    // A one-off event with its own content and size (charger, headphones). It replaces whatever event shows.
+    public void ShowEvent(FrameworkElement content, double width, double height, double seconds)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ShowEvent(content, width, height, seconds));
+            return;
+        }
+        EventSlot.Content = content;
+        EventLayer.Width = width;
+        EventLayer.Height = height;
+        _eventWidth = width;
+        _eventHeight = height;
+        _hasEvent = true;
+        Restart(_eventTimer, seconds);
+        if (_mode != Mode.Expanded)
+            SetMode(Mode.Event, force: true);
     }
 
     public void CloseMenus() { }
@@ -402,6 +429,13 @@ public partial class IslandWindow : Window, IIslandHost
             if (_mode == Mode.Alert)
                 SetMode(RestingMode());
         };
+        _eventTimer.Tick += (_, _) =>
+        {
+            _eventTimer.Stop();
+            _hasEvent = false;
+            if (_mode == Mode.Event)
+                SetMode(RestingMode());
+        };
         _activityTimer.Tick += (_, _) =>
         {
             _activityTimer.Stop();
@@ -430,12 +464,22 @@ public partial class IslandWindow : Window, IIslandHost
         _notifications.Arrived += OnNotificationArrived;
         _audio.Changed += own => Dispatcher.BeginInvoke(() => OnVolumeChanged(own));
         _brightness.Changed += level => Dispatcher.BeginInvoke(() => OnBrightnessChanged(level));
+        _power.PluggedChanged += plugged =>
+        {
+            if (_settings.GetBool("alerts") && IsVisible)
+                ShowEvent(LiveEvents.Charging(plugged, _power.Level), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3);
+        };
+        _bluetooth.Connected += device =>
+        {
+            if (_settings.GetBool("alerts") && IsVisible)
+                ShowEvent(LiveEvents.DeviceConnected(device.Name, device.Battery), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4);
+        };
     }
 
     // Services start once the window exists, so their first events find everything ready.
     public void StartServices()
     {
-        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start })
+        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start })
         {
             try
             {
@@ -446,6 +490,30 @@ public partial class IslandWindow : Window, IIslandHost
                 Log.Warn($"starting a service failed: {e.Message}");
             }
         }
+        StartDemo();
+    }
+
+    // NOTCH_ISLAND_DEMO=1 plays the live events once after start, for checking their animations.
+    void StartDemo()
+    {
+        if (Environment.GetEnvironmentVariable("NOTCH_ISLAND_DEMO") != "1")
+            return;
+        var steps = new (double Seconds, Action Show)[]
+        {
+            (3, () => ShowEvent(LiveEvents.Charging(true, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
+            (8, () => ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4)),
+            (14, () => ShowEvent(LiveEvents.Charging(false, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
+        };
+        foreach (var (seconds, show) in steps)
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                show();
+            };
+            timer.Start();
+        }
     }
 
     // ---------------------------------------------------------------- Modes and motion
@@ -454,6 +522,8 @@ public partial class IslandWindow : Window, IIslandHost
     {
         if (_hasActivity)
             return Mode.Activity;
+        if (_hasEvent)
+            return Mode.Event;
         if (_hasAlert)
             return Mode.Alert;
         if (_mediaPillWanted && _media.Current != null || _mediaGrace.IsEnabled)
@@ -523,6 +593,7 @@ public partial class IslandWindow : Window, IIslandHost
             Mode.Slim => (Math.Round(pill * 0.62), SlimHeight, SlimHeight / 2, 4),
             Mode.Media => (MediaPillWidth, MediaPillHeight, MediaRadius, CompactEar),
             Mode.Alert => (AlertWidth, AlertHeight, OpenRadius, OpenEar),
+            Mode.Event => (_eventWidth, _eventHeight, _eventHeight > 40 ? OpenRadius : MediaRadius, _eventHeight > 40 ? OpenEar : CompactEar),
             Mode.Activity => MediaLoaded ? (MediaPillWidth, MediaPillHeight, MediaRadius, CompactEar) : (ActivityWidth, PillHeight, CompactRadius, CompactEar),
             Mode.Expanded => (ExpandedLayer.Width, Math.Max(PillHeight, ExpandedLayer.ActualHeight), OpenRadius, OpenEar),
             _ => (pill, PillHeight, CompactRadius, CompactEar),
@@ -1002,6 +1073,14 @@ public partial class IslandWindow : Window, IIslandHost
                 PillEqualizerSlot.Visibility = Visibility.Visible;
                 SetMode(Mode.Media);
                 break;
+            case "charging" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.Charging(true, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 30);
+                break;
+            case "earbuds" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
+                break;
+            case "charging" or "earbuds":
+                break;
             default:
                 SetMode(Mode.Expanded);
                 var tab = _tabs.FirstOrDefault(t => t.View == (target == "notifications" ? (FrameworkElement)_notificationsView : _mediaView));
@@ -1078,7 +1157,7 @@ public partial class IslandWindow : Window, IIslandHost
     {
         base.OnClosed(e);
         _screen?.Dispose();
-        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications, _brightness })
+        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications, _brightness, _power, _bluetooth })
         {
             try
             {
