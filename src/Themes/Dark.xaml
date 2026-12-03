@@ -1,0 +1,25 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Panel colours in dark mode. Light.xaml has the same keys. -->
+    <SolidColorBrush x:Key="Bg" Color="#000000"/>
+    <SolidColorBrush x:Key="Fg" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Fg2" Color="#A1A1A6"/>
+    <SolidColorBrush x:Key="Fg3" Color="#8E8E93"/>
+    <SolidColorBrush x:Key="Disabled" Color="#636366"/>
+    <SolidColorBrush x:Key="Fill1" Color="#1C1C1E"/>
+    <SolidColorBrush x:Key="Fill1Hover" Color="#2C2C2E"/>
+    <SolidColorBrush x:Key="Fill2" Color="#2C2C2E"/>
+    <SolidColorBrush x:Key="Fill2Hover" Color="#3A3A3C"/>
+    <SolidColorBrush x:Key="CalFill" Color="#2C2C2E"/>
+    <SolidColorBrush x:Key="CalHover" Color="#48484A"/>
+    <SolidColorBrush x:Key="Card" Color="#1C1C1E"/>
+    <SolidColorBrush x:Key="CardHover" Color="#2C2C2E"/>
+    <SolidColorBrush x:Key="Track" Color="#2C2C2E"/>
+    <SolidColorBrush x:Key="Separator" Color="#24FFFFFF"/>
+    <SolidColorBrush x:Key="DismissHover" Color="#2C2C2E"/>
+    <SolidColorBrush x:Key="DismissFg" Color="#A1A1A6"/>
+    <SolidColorBrush x:Key="DismissHoverFg" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="MenuBg" Color="#1C1C1E"/>
+    <SolidColorBrush x:Key="MenuBorder" Color="#2C2C2E"/>
+    <SolidColorBrush x:Key="InputBg" Color="#2C2C2E"/>
+</ResourceDictionary>

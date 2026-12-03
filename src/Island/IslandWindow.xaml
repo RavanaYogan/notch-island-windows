@@ -1,0 +1,95 @@
+<Window x:Class="NotchIsland.Island.IslandWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Notch Island"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="False"
+        Width="880" Height="96" Left="-10000" Top="0"
+        FontFamily="{StaticResource UiFont}" Foreground="#FFFFFF" FontSize="13"
+        UseLayoutRounding="True" AllowDrop="True"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
+    <Grid x:Name="Stage">
+        <!-- The island's black (or white) body, redrawn every animation frame. -->
+        <Path x:Name="Surface"/>
+
+        <!-- The media card's blurred cover and particles, behind the content. -->
+        <Grid x:Name="BackdropHost" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+
+        <!-- Every mode's content, clipped to the island's shape. -->
+        <Grid x:Name="ContentHost">
+            <!-- Closed pill: live chip | time and badge | equaliser -->
+            <Grid x:Name="CompactLayer" Height="32" VerticalAlignment="Top">
+                <StackPanel x:Name="CompactBox" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock x:Name="CompactTime" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <Border x:Name="UnreadBadge" Background="#FF453A" CornerRadius="9" Padding="6,1" MinWidth="18"
+                            Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock x:Name="UnreadText" FontSize="11.33" FontWeight="Bold" HorizontalAlignment="Center"/>
+                    </Border>
+                </StackPanel>
+                <ContentControl x:Name="EqualizerSlot" HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False">
+                    <ContentControl.RenderTransform><TranslateTransform x:Name="EqualizerShift"/></ContentControl.RenderTransform>
+                </ContentControl>
+                <StackPanel x:Name="LiveChip" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                    <StackPanel.RenderTransform><TranslateTransform x:Name="LiveChipShift"/></StackPanel.RenderTransform>
+                    <TextBlock x:Name="LiveChipIcon" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,4,0"/>
+                    <TextBlock x:Name="LiveChipLabel" FontSize="12.67" FontWeight="Bold" VerticalAlignment="Center"
+                               Typography.NumeralAlignment="Tabular"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Island alert: icon, title, detail -->
+            <Grid x:Name="AlertLayer" Width="420" Height="60" VerticalAlignment="Top" HorizontalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Margin="18,4,18,6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ContentControl x:Name="AlertIcon" Width="26" Height="26" Margin="0,0,12,0" VerticalAlignment="Center" Focusable="False"/>
+                    <StackPanel VerticalAlignment="Center" MaxWidth="330">
+                        <TextBlock x:Name="AlertTitle" FontSize="14" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="AlertDetail" FontSize="12" Foreground="#A1A1A6" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <!-- Live activity in the closed pill: icon, title, level, value -->
+            <Grid x:Name="ActivityLayer" Width="340" Height="32" VerticalAlignment="Top" HorizontalAlignment="Center">
+                <DockPanel Margin="18,0" VerticalAlignment="Center" LastChildFill="True">
+                    <ContentControl x:Name="ActivityIcon" DockPanel.Dock="Left" Width="18" Height="18" Margin="0,0,10,0"
+                                    VerticalAlignment="Center" Focusable="False" RenderTransformOrigin="0.5,0.5">
+                        <ContentControl.RenderTransform><ScaleTransform x:Name="ActivityIconScale"/></ContentControl.RenderTransform>
+                    </ContentControl>
+                    <TextBlock x:Name="ActivityValue" DockPanel.Dock="Right" MinWidth="34" TextAlignment="Right" FontSize="12.67"
+                               FontWeight="Bold" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                    <ContentControl x:Name="ActivityTrackSlot" DockPanel.Dock="Right" Margin="10,0,10,0" VerticalAlignment="Center" Focusable="False"/>
+                    <TextBlock x:Name="ActivityTitle" FontSize="13.33" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Grid>
+
+            <!-- The open panel -->
+            <Border x:Name="ExpandedLayer" HorizontalAlignment="Center" VerticalAlignment="Top" Width="640" Padding="20,8,20,18"
+                    TextElement.Foreground="{DynamicResource Fg}">
+                <StackPanel>
+                    <Grid x:Name="Header" MinHeight="40">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="HomeButton" Grid.Column="0" Style="{StaticResource BareButton}" IsHitTestVisible="False"
+                                Margin="0,0,12,0" VerticalAlignment="Center" ToolTip="Home">
+                            <TextBlock x:Name="BigTime" FontFamily="{StaticResource DisplayFont}" FontSize="29.33" FontWeight="ExtraBold"
+                                       Foreground="{DynamicResource Fg}"/>
+                        </Button>
+                        <TextBlock x:Name="DateLabel" Grid.Column="1" FontSize="14" Foreground="{DynamicResource Fg2}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+                        <StackPanel x:Name="HeaderButtons" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    </Grid>
+                    <Grid x:Name="BodyHost" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Header dropdowns (bell, clipboard, control centre); they hang below the header, over the panel. -->
+        <Canvas x:Name="MenuLayer"/>
+
+        <!-- An almost invisible strip that catches the pointer (and file drags) where the slim strip is too thin. -->
+        <Border x:Name="CatchZone" Background="#01000000" HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="Collapsed"/>
+    </Grid>
+</Window>
