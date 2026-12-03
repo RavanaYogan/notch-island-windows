@@ -39,15 +39,16 @@ public sealed class ClipboardService
     readonly List<ClipItem> _items = new();
     readonly Dictionary<string, (string Name, ImageSource Icon)> _apps = new(StringComparer.OrdinalIgnoreCase);
     int _ignoreUpdates;
-    DispatcherOperation _pending;
+    int _reads;
 
     public ClipboardService(Dispatcher ui) => _ui = ui;
 
     public IReadOnlyList<ClipItem> Items => _items;
     public event Action Changed;
 
-    // Called by the window for every WM_CLIPBOARDUPDATE. The read waits a moment: the copying app often still
-    // holds the clipboard open when the message arrives.
+    // Called by the window for every WM_CLIPBOARDUPDATE. The read runs on its own thread: the copying app hands
+    // the data over when asked, and an app that is busy or hung would otherwise freeze the notch. It also waits a
+    // moment first, as the copying app often still holds the clipboard open when the message arrives.
     public void OnClipboardUpdate()
     {
         if (_ignoreUpdates > 0)
@@ -56,15 +57,20 @@ public sealed class ClipboardService
             return;
         }
         var source = SourceOfForeground();
-        _pending?.Abort();
-        _pending = _ui.BeginInvoke(DispatcherPriority.Background, () =>
+        int read = ++_reads;
+        var reader = new System.Threading.Thread(() =>
         {
+            System.Threading.Thread.Sleep(60);
+            // A newer copy already followed; only the latest is read.
+            if (read != System.Threading.Volatile.Read(ref _reads))
+                return;
+            ClipItem item = null;
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 try
                 {
-                    Capture(source);
-                    return;
+                    item = Read();
+                    break;
                 }
                 catch (System.Runtime.InteropServices.COMException)
                 {
@@ -76,36 +82,42 @@ public sealed class ClipboardService
                     return;
                 }
             }
-        });
+            if (item != null)
+                _ui.BeginInvoke(() => Add(item, source));
+        })
+        { IsBackground = true, Name = "clipboard reader" };
+        reader.SetApartmentState(System.Threading.ApartmentState.STA);
+        reader.Start();
     }
 
-    void Capture((string Name, ImageSource Icon) source)
+    // Runs on the reader thread; everything it returns is frozen so the UI thread can use it.
+    static ClipItem Read()
     {
         var data = Clipboard.GetDataObject();
         if (data == null || IsPrivate(data))
-            return;
-        ClipItem item = null;
+            return null;
         if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-        {
-            item = new ClipItem { Kind = ClipKind.Files, Files = files, Text = string.Join("\n", files.Select(Path.GetFileName)) };
-        }
-        else if (Clipboard.ContainsImage() && Clipboard.GetImage() is BitmapSource image)
+            return new ClipItem { Kind = ClipKind.Files, Files = files, Text = string.Join("\n", files.Select(Path.GetFileName)) };
+        if (Clipboard.ContainsImage() && Clipboard.GetImage() is BitmapSource image)
         {
             // Screenshots often arrive with an empty alpha channel; dropping alpha keeps them visible.
             var opaque = new FormatConvertedBitmap(image, PixelFormats.Bgr32, null, 0);
             var full = new WriteableBitmap(opaque);
             full.Freeze();
-            item = new ClipItem { Kind = ClipKind.Image, Image = Thumbnail(full), Full = full, Text = $"{image.PixelWidth} × {image.PixelHeight}" };
+            return new ClipItem { Kind = ClipKind.Image, Image = Thumbnail(full), Full = full, Text = $"{image.PixelWidth} × {image.PixelHeight}" };
         }
-        else if (Clipboard.ContainsText())
+        if (Clipboard.ContainsText())
         {
             string text = Clipboard.GetText();
             if (string.IsNullOrWhiteSpace(text))
-                return;
-            item = new ClipItem { Kind = IsLink(text) ? ClipKind.Link : ClipKind.Text, Text = text };
+                return null;
+            return new ClipItem { Kind = IsLink(text) ? ClipKind.Link : ClipKind.Text, Text = text };
         }
-        if (item == null)
-            return;
+        return null;
+    }
+
+    void Add(ClipItem item, (string Name, ImageSource Icon) source)
+    {
         item = new ClipItem
         {
             Kind = item.Kind,

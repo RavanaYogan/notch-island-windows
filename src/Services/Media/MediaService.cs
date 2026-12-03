@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
@@ -71,75 +72,116 @@ public sealed class MediaService : IDisposable
         public DateTime LastPlayedAt;
     }
 
+    // Sessions live in the players' own processes. A player that stops answering (a busy browser tab, a hung app)
+    // freezes whichever thread asked, so every call runs on this worker, one at a time and off the UI thread, and is
+    // given up after a few seconds.
+    static readonly TimeSpan CallLimit = TimeSpan.FromSeconds(4);
+
     readonly Dispatcher _ui;
+    readonly SemaphoreSlim _worker = new(1, 1);
+    // Owned by the worker.
     readonly Dictionary<string, Entry> _entries = new();
     readonly Dictionary<string, (string Name, ImageSource Icon)> _apps = new();
+    readonly HashSet<string> _queued = new();
+    readonly HashSet<string> _queuedProperties = new();
     GlobalSystemMediaTransportControlsSessionManager _manager;
     string _chosenId;
-    bool _disposed;
+    volatile bool _disposed;
 
     public MediaService(Dispatcher ui) => _ui = ui;
 
-    // Shown player, or null when nothing with a title is playing or paused.
+    // Shown player, or null when nothing with a title is playing or paused. Read on the UI thread.
     public MediaTrack Current { get; private set; }
 
-    // Every player with a title, in a stable order.
+    // Every player with a title, in a stable order. Read on the UI thread.
     public IReadOnlyList<MediaTrack> Players { get; private set; } = Array.Empty<MediaTrack>();
 
+    // Raised on the UI thread.
     public event Action Changed;
 
-    public async void Start()
+    public void Start() => Post(async () =>
     {
-        try
-        {
-            _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            _manager.SessionsChanged += (_, _) => _ui.BeginInvoke(SyncSessions);
-            _manager.CurrentSessionChanged += (_, _) => _ui.BeginInvoke(Publish);
-            await _ui.InvokeAsync(SyncSessions);
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"opening the media controls failed: {e.Message}");
-        }
-    }
+        _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+        _manager.SessionsChanged += (_, _) => Post(SyncSessions);
+        _manager.CurrentSessionChanged += (_, _) => Post(Publish);
+        await SyncSessions();
+    });
 
-    void SyncSessions()
+    // Runs work on the worker after whatever is already waiting there.
+    void Post(Func<Task> work) => Task.Run(async () =>
     {
-        if (_manager == null || _disposed)
-            return;
-        IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions;
+        await _worker.WaitAsync();
         try
         {
-            sessions = _manager.GetSessions();
+            if (!_disposed)
+                await work();
+        }
+        catch (TimeoutException)
+        {
+            Log.Warn("a media player did not answer in time");
         }
         catch (Exception e)
         {
-            Log.Warn($"listing media sessions failed: {e.Message}");
-            return;
+            Log.Warn($"reading the media players failed: {e.Message}");
         }
-        var ids = new HashSet<string>();
-        foreach (var session in sessions)
+        finally
         {
-            string id = session.SourceAppUserModelId;
+            _worker.Release();
+        }
+    });
+
+    static Task<T> Call<T>(Func<T> read) => Task.Run(read).WaitAsync(CallLimit);
+
+    static Task<T> Call<T>(Windows.Foundation.IAsyncOperation<T> operation) => operation.AsTask().WaitAsync(CallLimit);
+
+    async Task SyncSessions()
+    {
+        if (_manager == null)
+            return;
+        var sessions = await Call(() => _manager.GetSessions().Select(s => (Session: s, Id: s.SourceAppUserModelId)).ToList());
+        var ids = new HashSet<string>();
+        foreach (var (session, id) in sessions)
+        {
             if (string.IsNullOrEmpty(id) || !ids.Add(id))
                 continue;
             if (_entries.TryGetValue(id, out var existing) && existing.Session == session)
                 continue;
-            var entry = new Entry { Session = session };
-            _entries[id] = entry;
-            session.MediaPropertiesChanged += (_, _) => _ui.BeginInvoke(() => Refresh(id, properties: true));
-            session.PlaybackInfoChanged += (_, _) => _ui.BeginInvoke(() => Refresh(id, properties: false));
-            session.TimelinePropertiesChanged += (_, _) => _ui.BeginInvoke(() => Refresh(id, properties: false));
-            Refresh(id, properties: true);
+            _entries[id] = new Entry { Session = session };
+            session.MediaPropertiesChanged += (_, _) => Queue(id, properties: true);
+            session.PlaybackInfoChanged += (_, _) => Queue(id, properties: false);
+            session.TimelinePropertiesChanged += (_, _) => Queue(id, properties: false);
+            await Refresh(id, properties: true);
         }
         foreach (var gone in _entries.Keys.Where(k => !ids.Contains(k)).ToList())
             _entries.Remove(gone);
         if (_chosenId != null && !_entries.ContainsKey(_chosenId))
             _chosenId = null;
-        Publish();
+        await Publish();
     }
 
-    async void Refresh(string id, bool properties)
+    // Players report in bursts (position, state and title together); a burst waiting on the worker becomes one refresh.
+    void Queue(string id, bool properties)
+    {
+        lock (_queued)
+        {
+            if (properties)
+                _queuedProperties.Add(id);
+            if (!_queued.Add(id))
+                return;
+        }
+        Post(async () =>
+        {
+            bool withProperties;
+            lock (_queued)
+            {
+                _queued.Remove(id);
+                withProperties = _queuedProperties.Remove(id);
+            }
+            await Refresh(id, withProperties);
+        });
+    }
+
+    async Task Refresh(string id, bool properties)
     {
         if (!_entries.TryGetValue(id, out var entry) || _disposed)
             return;
@@ -149,12 +191,11 @@ public sealed class MediaService : IDisposable
             string title = entry.Track?.Title ?? "", artist = entry.Track?.Artist ?? "", album = entry.Track?.Album ?? "";
             if (properties || entry.Track == null)
             {
-                var media = await session.TryGetMediaPropertiesAsync();
+                var media = await Call(session.TryGetMediaPropertiesAsync());
                 if (media != null)
                 {
-                    title = media.Title ?? "";
-                    artist = media.Artist ?? "";
-                    album = media.AlbumTitle ?? "";
+                    var read = await Call(() => (Title: media.Title ?? "", Artist: media.Artist ?? "", Album: media.AlbumTitle ?? "", Thumbnail: media.Thumbnail));
+                    (title, artist, album) = (read.Title, read.Artist, read.Album);
                     string coverKey = $"{title}\u0001{artist}\u0001{album}";
                     if (coverKey != entry.CoverKey)
                     {
@@ -163,9 +204,9 @@ public sealed class MediaService : IDisposable
                         entry.Tint = null;
                         entry.Glow = null;
                         entry.Luminance = 0.5;
-                        if (media.Thumbnail != null)
+                        if (read.Thumbnail != null)
                         {
-                            var cover = await LoadCoverAsync(media.Thumbnail);
+                            var cover = await LoadCoverAsync(read.Thumbnail).WaitAsync(CallLimit);
                             if (cover != null && entry.CoverKey == coverKey)
                             {
                                 entry.Cover = cover;
@@ -176,14 +217,22 @@ public sealed class MediaService : IDisposable
                 }
             }
 
-            var playback = session.GetPlaybackInfo();
-            var timeline = session.GetTimelineProperties();
-            bool playing = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            if (playing)
+            var state = await Call(() =>
+            {
+                var playback = session.GetPlaybackInfo();
+                var timeline = session.GetTimelineProperties();
+                return (
+                    Playing: playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+                    CanPrevious: playback?.Controls?.IsPreviousEnabled ?? false,
+                    CanNext: playback?.Controls?.IsNextEnabled ?? false,
+                    CanPosition: playback?.Controls?.IsPlaybackPositionEnabled ?? false,
+                    timeline.StartTime, timeline.EndTime, timeline.Position, timeline.LastUpdatedTime);
+            });
+            if (state.Playing)
                 entry.LastPlayedAt = DateTime.UtcNow;
-            var duration = timeline.EndTime - timeline.StartTime;
-            var position = timeline.Position - timeline.StartTime;
-            var updatedAt = timeline.LastUpdatedTime.UtcDateTime;
+            var duration = state.EndTime - state.StartTime;
+            var position = state.Position - state.StartTime;
+            var updatedAt = state.LastUpdatedTime.UtcDateTime;
             // Some players never refresh the timeline's time stamp; then the reading is taken as of now.
             if (updatedAt == default || updatedAt > DateTime.UtcNow || DateTime.UtcNow - updatedAt > TimeSpan.FromHours(6))
                 updatedAt = DateTime.UtcNow;
@@ -200,19 +249,23 @@ public sealed class MediaService : IDisposable
                 Tint = entry.Tint,
                 Glow = entry.Glow,
                 CoverLuminance = entry.Luminance,
-                IsPlaying = playing,
+                IsPlaying = state.Playing,
                 Position = position,
                 Duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero,
                 PositionAt = updatedAt,
-                CanPrevious = playback?.Controls?.IsPreviousEnabled ?? false,
-                CanNext = playback?.Controls?.IsNextEnabled ?? false,
-                CanSeek = (playback?.Controls?.IsPlaybackPositionEnabled ?? false) && duration > TimeSpan.Zero,
+                CanPrevious = state.CanPrevious,
+                CanNext = state.CanNext,
+                CanSeek = state.CanPosition && duration > TimeSpan.Zero,
                 LastPlayedAt = entry.LastPlayedAt,
             };
-            bool startedPlaying = playing && entry.Track != null && _chosenId != null && _chosenId != id;
+            bool startedPlaying = state.Playing && _chosenId != null && _chosenId != id;
             if (startedPlaying && _entries.TryGetValue(_chosenId, out var chosen) && chosen.Track?.IsPlaying != true)
                 _chosenId = null;
-            Publish();
+            await Publish();
+        }
+        catch (TimeoutException)
+        {
+            Log.Warn($"media session {id} did not answer in time");
         }
         catch (Exception e)
         {
@@ -220,7 +273,7 @@ public sealed class MediaService : IDisposable
         }
     }
 
-    void Publish()
+    async Task Publish()
     {
         if (_disposed)
             return;
@@ -233,12 +286,12 @@ public sealed class MediaService : IDisposable
         if (_chosenId != null)
             current = players.FirstOrDefault(t => t.SessionId == _chosenId);
         current ??= players.Where(t => t.IsPlaying).OrderByDescending(t => t.LastPlayedAt).FirstOrDefault();
-        if (current == null)
+        if (current == null && players.Count > 0)
         {
             string systemId = null;
             try
             {
-                systemId = _manager?.GetCurrentSession()?.SourceAppUserModelId;
+                systemId = await Call(() => _manager?.GetCurrentSession()?.SourceAppUserModelId);
             }
             catch
             {
@@ -246,88 +299,107 @@ public sealed class MediaService : IDisposable
             current = players.FirstOrDefault(t => t.SessionId == systemId)
                 ?? players.OrderByDescending(t => t.LastPlayedAt).FirstOrDefault();
         }
-        Players = players;
-        Current = current;
-        Changed?.Invoke();
+        _ = _ui.BeginInvoke(() =>
+        {
+            Players = players;
+            Current = current;
+            Changed?.Invoke();
+        });
     }
 
-    public void Choose(string sessionId)
+    public void Choose(string sessionId) => Post(async () =>
     {
         if (!_entries.ContainsKey(sessionId))
             return;
         _chosenId = sessionId;
-        Publish();
-    }
+        await Publish();
+    });
 
-    GlobalSystemMediaTransportControlsSession SessionOfCurrent() =>
-        Current != null && _entries.TryGetValue(Current.SessionId, out var entry) ? entry.Session : null;
-
-    public async void PlayPause()
+    public void PlayPause()
     {
-        var session = SessionOfCurrent();
-        if (session == null)
+        string id = Current?.SessionId;
+        if (id == null)
             return;
-        // Answer the click at once; the player's own update follows.
-        Optimistic(t => new MediaTrack
+        Post(async () =>
         {
-            SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
-            Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = !t.IsPlaying, Position = t.CurrentPosition,
-            Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
-            LastPlayedAt = DateTime.UtcNow,
+            if (!_entries.TryGetValue(id, out var entry))
+                return;
+            // Answer the click at once; the player's own update follows.
+            await Optimistic(entry, t => new MediaTrack
+            {
+                SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
+                Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = !t.IsPlaying, Position = t.CurrentPosition,
+                Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
+                LastPlayedAt = DateTime.UtcNow,
+            });
+            await Try(() => Call(entry.Session.TryTogglePlayPauseAsync()));
         });
-        await Try(() => session.TryTogglePlayPauseAsync().AsTask());
     }
 
     // Players without a previous or next track (most videos) jump 10 seconds instead.
-    public async void Next()
+    public void Next()
     {
-        var session = SessionOfCurrent();
-        if (session == null)
-            return;
-        if (Current.CanNext)
-            await Try(() => session.TrySkipNextAsync().AsTask());
-        else if (Current.CanSeek)
-            Seek(Current.CurrentPosition + SkipStep);
-    }
-
-    public async void Previous()
-    {
-        var session = SessionOfCurrent();
-        if (session == null)
-            return;
-        if (Current.CanPrevious)
-            await Try(() => session.TrySkipPreviousAsync().AsTask());
-        else if (Current.CanSeek)
-            Seek(Current.CurrentPosition - SkipStep);
-    }
-
-    public async void Seek(TimeSpan position)
-    {
-        var session = SessionOfCurrent();
         var track = Current;
-        if (session == null || track == null || !track.CanSeek)
+        if (track == null)
+            return;
+        if (track.CanNext)
+            Command(track.SessionId, session => Call(session.TrySkipNextAsync()));
+        else if (track.CanSeek)
+            Seek(track.CurrentPosition + SkipStep);
+    }
+
+    public void Previous()
+    {
+        var track = Current;
+        if (track == null)
+            return;
+        if (track.CanPrevious)
+            Command(track.SessionId, session => Call(session.TrySkipPreviousAsync()));
+        else if (track.CanSeek)
+            Seek(track.CurrentPosition - SkipStep);
+    }
+
+    void Command(string id, Func<GlobalSystemMediaTransportControlsSession, Task<bool>> command) => Post(async () =>
+    {
+        if (_entries.TryGetValue(id, out var entry))
+            await Try(() => command(entry.Session));
+    });
+
+    public void Seek(TimeSpan position)
+    {
+        var track = Current;
+        if (track == null || !track.CanSeek)
             return;
         if (position < TimeSpan.Zero)
             position = TimeSpan.Zero;
         if (position > track.Duration)
             position = track.Duration;
-        Optimistic(t => new MediaTrack
+        Post(async () =>
         {
-            SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
-            Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = t.IsPlaying, Position = position,
-            Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
-            LastPlayedAt = t.LastPlayedAt,
+            if (!_entries.TryGetValue(track.SessionId, out var entry))
+                return;
+            await Optimistic(entry, t => new MediaTrack
+            {
+                SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
+                Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = t.IsPlaying, Position = position,
+                Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
+                LastPlayedAt = t.LastPlayedAt,
+            });
+            var session = entry.Session;
+            await Try(async () =>
+            {
+                var start = await Call(() => session.GetTimelineProperties().StartTime);
+                return await Call(session.TryChangePlaybackPositionAsync((start + position).Ticks));
+            });
         });
-        long ticks = (session.GetTimelineProperties().StartTime + position).Ticks;
-        await Try(() => session.TryChangePlaybackPositionAsync(ticks).AsTask());
     }
 
-    void Optimistic(Func<MediaTrack, MediaTrack> change)
+    async Task Optimistic(Entry entry, Func<MediaTrack, MediaTrack> change)
     {
-        if (Current == null || !_entries.TryGetValue(Current.SessionId, out var entry) || entry.Track == null)
+        if (entry.Track == null)
             return;
         entry.Track = change(entry.Track);
-        Publish();
+        await Publish();
     }
 
     static async Task Try(Func<Task<bool>> action)
@@ -503,9 +575,11 @@ public sealed class MediaService : IDisposable
             image.StreamSource = memory;
             image.EndInit();
             image.Freeze();
-            _apps[aumid] = (_apps[aumid].Name, image);
-            foreach (var key in _entries.Keys.Where(k => k == aumid).ToList())
-                Refresh(key, properties: false);
+            Post(async () =>
+            {
+                _apps[aumid] = (_apps[aumid].Name, image);
+                await Refresh(aumid, properties: false);
+            });
         }
         catch
         {
@@ -560,9 +634,5 @@ public sealed class MediaService : IDisposable
         return null;
     }
 
-    public void Dispose()
-    {
-        _disposed = true;
-        _entries.Clear();
-    }
+    public void Dispose() => _disposed = true;
 }

@@ -30,6 +30,9 @@ public partial class App : Application
             return;
         }
         _singleInstance = new Mutex(true, @"Local\NotchIsland.SingleInstance", out bool isFirst);
+        // After a restart by the watchdog the old copy may take a moment to go away.
+        if (!isFirst && Array.IndexOf(e.Args, RestartedArg) >= 0)
+            isFirst = WaitForInstance(_singleInstance);
         if (!isFirst)
         {
             Shutdown();
@@ -52,6 +55,69 @@ public partial class App : Application
         _island.Show();
         _island.StartServices();
         CreateTray();
+        StartWatchdog();
+    }
+
+    const string RestartedArg = "--restarted";
+
+    static bool WaitForInstance(Mutex mutex)
+    {
+        try
+        {
+            return mutex.WaitOne(TimeSpan.FromSeconds(10));
+        }
+        catch (AbandonedMutexException)
+        {
+            return true;
+        }
+    }
+
+    // The notch must never sit frozen on screen. A background thread asks the UI thread to answer every second; if it
+    // stays silent for 20 seconds (stuck in a call into another process that never returns), the app starts a fresh
+    // copy of itself and leaves. Time the computer spent asleep does not count.
+    void StartWatchdog()
+    {
+        if (Debugger.IsAttached)
+            return;
+        long answered = Environment.TickCount64;
+        var thread = new Thread(() =>
+        {
+            long lastLoop = Environment.TickCount64;
+            while (true)
+            {
+                Thread.Sleep(1000);
+                long now = Environment.TickCount64;
+                if (now - lastLoop > 5000)
+                {
+                    // The computer slept, or this thread was starved: start counting again.
+                    Interlocked.Exchange(ref answered, now);
+                }
+                lastLoop = now;
+                Dispatcher.BeginInvoke(() => Interlocked.Exchange(ref answered, Environment.TickCount64));
+                if (now - Interlocked.Read(ref answered) > 20000)
+                {
+                    Log.Warn("the UI thread stopped answering; restarting");
+                    Restart();
+                    return;
+                }
+            }
+        })
+        { IsBackground = true, Name = "watchdog" };
+        thread.Start();
+    }
+
+    // The tray icon is left alone (the UI thread owns it); Windows drops it when the dead process's icon is next drawn.
+    static void Restart()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath, RestartedArg) { UseShellExecute = false });
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"restarting failed: {e.Message}");
+        }
+        Process.GetCurrentProcess().Kill();
     }
 
     // NotchIsland.exe --snapshot <target> <out.png> [--light] [--wait <ms>]: renders one state offscreen and exits.

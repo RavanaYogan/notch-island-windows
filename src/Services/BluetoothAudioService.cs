@@ -13,16 +13,26 @@ namespace NotchIsland.Services;
 public sealed record AudioDeviceInfo(string Name, int? Battery);
 
 // Bluetooth headphones and earbuds connecting. Devices already connected when the app starts are not announced.
+// Only paired devices are watched: a watcher over every Bluetooth endpoint makes Windows search for new devices
+// (an inquiry scan), which interrupts headphone audio and can drop or delay connections. The paired list is read from
+// the system's cache and only reports when a device's connected flag changes.
 // The battery level, when the device shares it, is read from the device's nodes a moment after it connects.
 public sealed class BluetoothAudioService : IDisposable
 {
+    const string ProtocolBluetooth = "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}";
+    const string ConnectedKey = "System.Devices.Aep.IsConnected";
     const string ContainerKey = "System.Devices.Aep.ContainerId";
+    const string MajorClassKey = "System.Devices.Aep.Bluetooth.Cod.Major";
     const string BatteryKey = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
+    const int AudioVideoClass = 4;
+    static readonly TimeSpan Quiet = TimeSpan.FromSeconds(15);
 
     readonly Dispatcher _ui;
     DeviceWatcher _watcher;
     bool _ready;
-    readonly HashSet<string> _connected = new();
+    readonly Dictionary<string, DeviceInformation> _devices = new();
+    readonly Dictionary<string, bool> _connected = new();
+    readonly Dictionary<string, DateTime> _announced = new();
 
     public BluetoothAudioService(Dispatcher ui) => _ui = ui;
 
@@ -33,13 +43,24 @@ public sealed class BluetoothAudioService : IDisposable
     {
         try
         {
-            string selector = BluetoothDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected);
-            _watcher = DeviceInformation.CreateWatcher(selector, new[] { ContainerKey }, DeviceInformationKind.AssociationEndpoint);
-            _watcher.Added += (_, info) => OnAdded(info);
+            string selector = $"System.Devices.Aep.ProtocolId:=\"{ProtocolBluetooth}\" AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True";
+            _watcher = DeviceInformation.CreateWatcher(selector, new[] { ConnectedKey, ContainerKey, MajorClassKey }, DeviceInformationKind.AssociationEndpoint);
+            _watcher.Added += (_, info) =>
+            {
+                lock (_devices)
+                {
+                    _devices[info.Id] = info;
+                    _connected[info.Id] = IsConnected(info);
+                }
+            };
+            _watcher.Updated += (_, update) => OnUpdated(update);
             _watcher.Removed += (_, update) =>
             {
-                lock (_connected)
+                lock (_devices)
+                {
+                    _devices.Remove(update.Id);
                     _connected.Remove(update.Id);
+                }
             };
             _watcher.EnumerationCompleted += (_, _) => _ready = true;
             _watcher.Start();
@@ -50,21 +71,38 @@ public sealed class BluetoothAudioService : IDisposable
         }
     }
 
-    async void OnAdded(DeviceInformation info)
+    static bool IsConnected(DeviceInformation info) =>
+        info.Properties.TryGetValue(ConnectedKey, out var value) && value is bool connected && connected;
+
+    void OnUpdated(DeviceInformationUpdate update)
     {
-        lock (_connected)
+        DeviceInformation info;
+        bool was, now;
+        lock (_devices)
         {
-            if (!_connected.Add(info.Id))
+            if (!_devices.TryGetValue(update.Id, out info))
                 return;
+            info.Update(update);
+            was = _connected.TryGetValue(update.Id, out var known) && known;
+            now = IsConnected(info);
+            _connected[update.Id] = now;
+            if (!_ready || was || !now)
+                return;
+            // Earbuds that drop and come back within a moment are announced once.
+            if (_announced.TryGetValue(update.Id, out var last) && DateTime.UtcNow - last < Quiet)
+                return;
+            _announced[update.Id] = DateTime.UtcNow;
         }
-        if (!_ready)
-            return;
+        _ = Announce(info);
+    }
+
+    async Task Announce(DeviceInformation info)
+    {
         try
         {
-            using var device = await BluetoothDevice.FromIdAsync(info.Id);
-            if (device == null || device.ClassOfDevice.MajorClass != BluetoothMajorClass.AudioVideo)
+            if (!await IsAudio(info))
                 return;
-            string name = string.IsNullOrWhiteSpace(device.Name) ? info.Name : device.Name;
+            string name = info.Name;
             int? battery = null;
             if (info.Properties.TryGetValue(ContainerKey, out var container) && container is Guid id)
             {
@@ -80,7 +118,23 @@ public sealed class BluetoothAudioService : IDisposable
         }
         catch (Exception e)
         {
-            Log.Warn($"reading a Bluetooth device failed: {e.Message}");
+            Log.Warn($"reading a Bluetooth device failed: {e.GetType().Name} {e.Message}");
+        }
+    }
+
+    // Headphones, earbuds and speakers carry the audio/video device class.
+    static async Task<bool> IsAudio(DeviceInformation info)
+    {
+        if (info.Properties.TryGetValue(MajorClassKey, out var major) && major != null)
+            return Convert.ToInt32(major) == AudioVideoClass;
+        try
+        {
+            using var device = await BluetoothDevice.FromIdAsync(info.Id);
+            return device?.ClassOfDevice.MajorClass == BluetoothMajorClass.AudioVideo;
+        }
+        catch
+        {
+            return false;
         }
     }
 

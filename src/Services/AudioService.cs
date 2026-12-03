@@ -90,6 +90,39 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
         }
     }
 
+    // A volume key press handled by the notch instead of Windows (so Windows' own flyout stays away): 2% a press
+    // like Windows, and any press lifts mute. It reports as not the notch's own change, so the volume pill shows.
+    public void StepFromKey(int direction)
+    {
+        bool unchanged;
+        lock (_gate)
+        {
+            if (_endpoint == null)
+                return;
+            var context = Guid.Empty;
+            float level = (float)Math.Clamp(Math.Round((_volume + direction * 0.02) * 50) / 50, 0, 1);
+            unchanged = Math.Abs(level - _volume) < 0.001 && !_muted;
+            _endpoint.SetMasterVolumeLevelScalar(level, ref context);
+            _volume = level;
+            if (_muted)
+                _endpoint.SetMute(false, ref context);
+        }
+        // At the end of the range Windows reports nothing; the pill still answers the press.
+        if (unchanged)
+            Changed?.Invoke(false);
+    }
+
+    public void ToggleMuteFromKey()
+    {
+        lock (_gate)
+        {
+            if (_endpoint == null)
+                return;
+            var context = Guid.Empty;
+            _endpoint.SetMute(!_muted, ref context);
+        }
+    }
+
     void Bind()
     {
         lock (_gate)

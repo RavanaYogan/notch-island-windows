@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -90,11 +91,15 @@ public partial class IslandWindow : Window, IIslandHost
     readonly DispatcherTimer _eventTimer = new();
     readonly DispatcherTimer _clockTimer = new();
     readonly DispatcherTimer _mediaGrace = new() { Interval = TimeSpan.FromMilliseconds(MediaGraceMs) };
+    // Checks the cursor while the notch is hovered or open: a mouse leave the window never hears about (a fast flick,
+    // a popup or tooltip in the way, another window taking the mouse) must not leave the panel stuck open.
+    readonly DispatcherTimer _hoverGuard = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
     ScreenWatcher _screen;
     readonly MediaService _media;
     readonly AudioService _audio = AudioService.Default;
     readonly BrightnessService _brightness = new();
+    SystemOsd _systemOsd;
     readonly PowerService _power;
     readonly BluetoothAudioService _bluetooth;
     DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
@@ -296,6 +301,10 @@ public partial class IslandWindow : Window, IIslandHost
         Native.SetWindowLong(_hwnd, Native.GWL_EXSTYLE, style);
         HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
         Native.AddClipboardFormatListener(_hwnd);
+        // The notch's level pills replace the machine's own volume and brightness popups while it is on screen.
+        _systemOsd = new SystemOsd(_audio);
+        IsVisibleChanged += (_, _) => SyncSystemOsd();
+        SyncSystemOsd();
 
         _screen = new ScreenWatcher(_hwnd);
         _screen.Changed += OnScreenChanged;
@@ -448,6 +457,7 @@ public partial class IslandWindow : Window, IIslandHost
             _hoverTimer.Stop();
             Decide();
         };
+        _hoverGuard.Tick += (_, _) => GuardHover();
         _alertTimer.Tick += (_, _) =>
         {
             _alertTimer.Stop();
@@ -575,6 +585,43 @@ public partial class IslandWindow : Window, IIslandHost
         _hoverTimer.Stop();
         _hoverTimer.Interval = TimeSpan.FromMilliseconds(hovering ? ExpandDelayMs : CollapseDelayMs);
         _hoverTimer.Start();
+        if (hovering)
+            _hoverGuard.Start();
+    }
+
+    // Is the cursor over the notch shape as drawn now, with a little slack around it?
+    bool CursorOverNotch()
+    {
+        if (!IsVisible || PresentationSource.FromVisual(Stage) == null || !Native.GetCursorPos(out var cursor))
+            return false;
+        var point = Stage.PointFromScreen(new Point(cursor.X, cursor.Y));
+        double stageWidth = Stage.ActualWidth > 0 ? Stage.ActualWidth : Width;
+        double half = Math.Max(_width.Value, _width.Target) / 2 + Math.Max(0, _ear.Value) + 8;
+        double height = Math.Max(_height.Value, _height.Target) + 8;
+        return Math.Abs(point.X - stageWidth / 2) <= half && point.Y >= -4 && point.Y <= height;
+    }
+
+    void GuardHover()
+    {
+        if (!_hovering && _mode != Mode.Expanded)
+        {
+            _hoverGuard.Stop();
+            return;
+        }
+        // A drag on a slider keeps the panel as it is until the button comes up.
+        if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.Captured != null)
+            return;
+        bool over = CursorOverNotch();
+        if (!over && _hovering)
+            SetHover(false);
+        else if (!over && _mode == Mode.Expanded && !_hoverTimer.IsEnabled)
+            Decide();
+        else if (over && !_hovering && _mode == Mode.Expanded)
+        {
+            // A tooltip or popup stole the mouse for a moment while the cursor never left: stay open.
+            _hovering = true;
+            _hoverTimer.Stop();
+        }
     }
 
     void Decide() => SetMode(_hovering ? Mode.Expanded : RestingMode());
@@ -604,6 +651,7 @@ public partial class IslandWindow : Window, IIslandHost
 
         if (mode == Mode.Expanded)
         {
+            _hoverGuard.Start();
             SetTall(true);
             OpenChanged?.Invoke(true);
         }
@@ -1074,10 +1122,19 @@ public partial class IslandWindow : Window, IIslandHost
         timer.Start();
     }
 
+    void SyncSystemOsd()
+    {
+        if (_systemOsd != null)
+            _systemOsd.Active = IsVisible && _settings.GetBool("osd");
+    }
+
     void OnSettingChanged(string key)
     {
         switch (key)
         {
+            case "osd":
+                SyncSystemOsd();
+                break;
             case "accent":
                 App.ApplyAccent(_settings.Accent);
                 break;
@@ -1224,7 +1281,7 @@ public partial class IslandWindow : Window, IIslandHost
         if (_hwnd != IntPtr.Zero)
             Native.RemoveClipboardFormatListener(_hwnd);
         _screen?.Dispose();
-        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications, _brightness, _power, _bluetooth, _usage })
+        foreach (var disposable in new IDisposable[] { _systemOsd, _mediaView, _media, _notifications, _brightness, _power, _bluetooth, _usage })
         {
             try
             {

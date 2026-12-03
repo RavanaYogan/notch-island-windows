@@ -17,7 +17,7 @@ public sealed class NotificationItem
     public uint Id { get; init; }
     public string AppId { get; init; } = "";
     public string AppName { get; init; } = "";
-    public ImageSource AppIcon { get; init; }
+    public ImageSource AppIcon { get; set; }
     public string Title { get; init; } = "";
     public string Body { get; init; } = "";
     public DateTime Time { get; init; } = DateTime.Now;
@@ -30,6 +30,7 @@ public enum NotificationAccess { Unknown, Allowed, Denied, Unavailable }
 public sealed class NotificationService : IDisposable
 {
     const int PollMs = 1500;
+    static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(5);
 
     readonly Dispatcher _ui;
     readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(PollMs) };
@@ -57,7 +58,7 @@ public sealed class NotificationService : IDisposable
     {
         try
         {
-            _listener = UserNotificationListener.Current;
+            _listener = await Task.Run(() => UserNotificationListener.Current);
             var status = await _listener.RequestAccessAsync();
             Access = status == UserNotificationListenerAccessStatus.Allowed ? NotificationAccess.Allowed : NotificationAccess.Denied;
         }
@@ -95,14 +96,16 @@ public sealed class NotificationService : IDisposable
         _reading = true;
         try
         {
-            var toasts = await _listener.GetNotificationsAsync(NotificationKinds.Toast);
-            var items = new List<NotificationItem>();
-            foreach (var toast in toasts)
+            // The toasts are read away from the UI thread and given up after a few seconds: the notification service
+            // runs in another process, and a slow answer must never freeze the notch or stop later reads.
+            var listener = _listener;
+            var items = await Task.Run(async () =>
             {
-                var item = ItemOf(toast);
-                if (item != null)
-                    items.Add(item);
-            }
+                var toasts = await listener.GetNotificationsAsync(NotificationKinds.Toast);
+                return toasts.Select(ItemOf).Where(i => i != null).ToList();
+            }).WaitAsync(ReadLimit);
+            foreach (var item in items)
+                item.AppIcon = ShellIcons.ForApp(item.AppId);
             items.Sort((a, b) => b.Time.CompareTo(a.Time));
 
             var ids = items.Select(i => i.Id).ToHashSet();
@@ -121,6 +124,10 @@ public sealed class NotificationService : IDisposable
             // The newest of a burst is announced; the others are in the list.
             if (arrived.Count > 0)
                 Arrived?.Invoke(arrived.OrderByDescending(i => i.Time).First());
+        }
+        catch (TimeoutException)
+        {
+            Log.Warn("the notification service did not answer in time");
         }
         catch (Exception e)
         {
@@ -154,7 +161,6 @@ public sealed class NotificationService : IDisposable
                 Id = toast.Id,
                 AppId = appId,
                 AppName = appName,
-                AppIcon = ShellIcons.ForApp(appId),
                 Title = texts.ElementAtOrDefault(0) ?? appName,
                 Body = string.Join("\n", texts.Skip(1)),
                 Time = toast.CreationTime.LocalDateTime,
@@ -176,27 +182,35 @@ public sealed class NotificationService : IDisposable
 
     public void Dismiss(NotificationItem item)
     {
-        try
+        var listener = _listener;
+        _ = Task.Run(() =>
         {
-            _listener?.RemoveNotification(item.Id);
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"dismissing a notification failed: {e.Message}");
-        }
+            try
+            {
+                listener?.RemoveNotification(item.Id);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"dismissing a notification failed: {e.Message}");
+            }
+        });
         Forget(i => i.Id == item.Id);
     }
 
     public void ClearAll()
     {
-        try
+        var listener = _listener;
+        _ = Task.Run(() =>
         {
-            _listener?.ClearNotifications();
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"clearing notifications failed: {e.Message}");
-        }
+            try
+            {
+                listener?.ClearNotifications();
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"clearing notifications failed: {e.Message}");
+            }
+        });
         Forget(_ => true);
     }
 
