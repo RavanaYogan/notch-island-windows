@@ -134,7 +134,7 @@ public static class Icons
         return path;
     }
 
-    // An app icon on a rounded tile, like a phone's home screen: every app gets the same rounded shape whatever its
+    // An app icon on a rounded, bordered tile, like a phone's home screen: every app gets the same rounded shape whatever its
     // own icon looks like. Without an icon the fallback element sits on the tile instead.
     public static Border AppTile(ImageSource image, double size, FrameworkElement fallback = null)
     {
@@ -163,6 +163,9 @@ public static class Icons
             ClipToBounds = true,
         };
         tile.SetResourceReference(Border.BackgroundProperty, "Fill2");
+        // A thin rounded border keeps the round shape visible even on icons with their own dark background.
+        tile.BorderThickness = new Thickness(1.2);
+        tile.SetResourceReference(Border.BorderBrushProperty, "TileBorder");
         return tile;
     }
 

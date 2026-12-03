@@ -10,6 +10,7 @@ namespace NotchIsland.Views.Media;
 public sealed class FlatSlider : Border
 {
     readonly Border _fill;
+    readonly Border _track;
     double _value;
     bool _dragging;
 
@@ -19,7 +20,7 @@ public sealed class FlatSlider : Border
         Height = 14;
         Background = Brushes.Transparent;
         Cursor = Cursors.Hand;
-        var track = new Border
+        var track = _track = new Border
         {
             Height = barHeight,
             CornerRadius = new CornerRadius(barHeight / 2),
@@ -36,6 +37,17 @@ public sealed class FlatSlider : Border
             VerticalAlignment = VerticalAlignment.Center,
         };
         Child = new Grid { Children = { track, _fill } };
+        // A stretched slider learns its width at layout; the fill is redrawn then.
+        SizeChanged += (_, _) => Show(_value);
+    }
+
+    double BarWidth => ActualWidth > 0 ? ActualWidth : double.IsNaN(Width) ? 1 : Width;
+
+    // Outside the always-dark media card the bar follows the panel theme: theme track, text-coloured fill.
+    public void FollowTheme()
+    {
+        _track.SetResourceReference(Border.BackgroundProperty, "Track");
+        _fill.SetResourceReference(Border.BackgroundProperty, "Fg");
     }
 
     // Raised while the user drags, with the new 0..1 value.
@@ -57,7 +69,7 @@ public sealed class FlatSlider : Border
     void Show(double value)
     {
         _value = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 1);
-        _fill.Width = Math.Round(Width * _value);
+        _fill.Width = Math.Round(BarWidth * _value);
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -93,7 +105,7 @@ public sealed class FlatSlider : Border
 
     void Track(MouseEventArgs e)
     {
-        Show(e.GetPosition(this).X / Width);
+        Show(e.GetPosition(this).X / BarWidth);
         ValueChanged?.Invoke(_value);
     }
 }

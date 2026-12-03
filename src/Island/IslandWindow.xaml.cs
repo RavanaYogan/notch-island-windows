@@ -31,10 +31,11 @@ public partial class IslandWindow : Window, IIslandHost
 
     const double PillHeight = 32;
     const double MediaPillHeight = 34;
-    const double MediaPillWidth = 380;
+    const double MediaPillMinWidth = 250;
+    const double MediaPillMaxWidth = 400;
     const double AlertWidth = 420;
     const double AlertHeight = 60;
-    const double ActivityWidth = 340;
+    const double ActivityWidth = 300;
     const double ActivityBarWidth = 110;
     const double CompactRadius = 14;
     const double MediaRadius = 16;
@@ -100,12 +101,15 @@ public partial class IslandWindow : Window, IIslandHost
     bool _mediaPillWanted;
     object _pillCoverSource;
     string _pillTitleText;
+    double _mediaPillWidth = MediaPillMinWidth;
 
     // Tabs of the open panel
     MediaView _mediaView;
     NotificationsView _notificationsView;
     ClipboardView _clipboardView;
     UsageView _usageView;
+    ControlCentreView _controlView;
+    readonly ControlCentreService _controls;
     readonly UsageService _usage;
     readonly ClipboardService _clipboard;
     readonly NotificationService _notifications;
@@ -135,6 +139,7 @@ public partial class IslandWindow : Window, IIslandHost
         _power = new PowerService(Dispatcher);
         _clipboard = new ClipboardService(Dispatcher);
         _usage = new UsageService(settings);
+        _controls = new ControlCentreService(Dispatcher);
         _bluetooth = new BluetoothAudioService(Dispatcher);
         Surface.Fill = _surfaceBrush;
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
@@ -213,7 +218,7 @@ public partial class IslandWindow : Window, IIslandHost
         // Without a title the level bar takes the whole width: icon, bar, value.
         bool barOnly = string.IsNullOrEmpty(activity.Title);
         ActivityTitle.Visibility = barOnly ? Visibility.Collapsed : Visibility.Visible;
-        double layerWidth = MediaLoaded ? MediaPillWidth : ActivityWidth;
+        double layerWidth = ActivityWidthNow;
         ActivityLayer.Width = layerWidth;
         _activityBar.Width = barOnly ? layerWidth - 36 - 28 - 44 - 20 : ActivityBarWidth;
         if (barOnly)
@@ -394,7 +399,11 @@ public partial class IslandWindow : Window, IIslandHost
         {
             _usageView = new UsageView(_usage);
             AddTab("AI usage", Icons.PathIcon(Icons.Sparkle, 15), _usageView);
+            // Usage wears its own warm orange when picked, like its rings.
+            _tabs[^1].Tab.Resources["Accent"] = Icons.BrushOf("#D97757");
         }
+        _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power);
+        AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
         _tabs[0].Tab.IsChecked = true;
         _shownView = _mediaView;
         _mediaView.Visibility = Visibility.Visible;
@@ -496,7 +505,7 @@ public partial class IslandWindow : Window, IIslandHost
     // Services start once the window exists, so their first events find everything ready.
     public void StartServices()
     {
-        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _usage.Start })
+        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _usage.Start, _controls.Start })
         {
             try
             {
@@ -619,13 +628,38 @@ public partial class IslandWindow : Window, IIslandHost
         return mode switch
         {
             Mode.Slim => (Math.Round(pill * 0.62), SlimHeight, SlimHeight / 2, 4),
-            Mode.Media => (MediaPillWidth, MediaPillHeight, MediaRadius, CompactEar),
+            Mode.Media => (_mediaPillWidth, MediaPillHeight, MediaRadius, CompactEar),
             Mode.Alert => (AlertWidth, AlertHeight, OpenRadius, OpenEar),
             Mode.Event => (_eventWidth, _eventHeight, _eventHeight > 40 ? OpenRadius : MediaRadius, _eventHeight > 40 ? OpenEar : CompactEar),
-            Mode.Activity => MediaLoaded ? (MediaPillWidth, MediaPillHeight, MediaRadius, CompactEar) : (ActivityWidth, PillHeight, CompactRadius, CompactEar),
+            Mode.Activity => MediaLoaded ? (ActivityWidthNow, MediaPillHeight, MediaRadius, CompactEar) : (ActivityWidth, PillHeight, CompactRadius, CompactEar),
             Mode.Expanded => (ExpandedLayer.Width, Math.Max(PillHeight, ExpandedLayer.ActualHeight), OpenRadius, OpenEar),
             _ => (pill, PillHeight, CompactRadius, CompactEar),
         };
+    }
+
+    // Volume and brightness over a playing track keep the media pill's width, but never so narrow the bar is short.
+    double ActivityWidthNow => MediaLoaded ? Math.Max(_mediaPillWidth, ActivityWidth) : ActivityWidth;
+
+    // The media pill is as wide as its content needs: cover, the whole title, the clock and the equaliser, within
+    // limits, so a short title gives a short pill.
+    void FitMediaPill()
+    {
+        var typeface = new Typeface(PillTitle.FontFamily, PillTitle.FontStyle, PillTitle.FontWeight, PillTitle.FontStretch);
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double Measure(string text, Typeface face, double size) =>
+            new FormattedText(text ?? "", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, Brushes.White, dpi).WidthIncludingTrailingWhitespace;
+        double title = Measure(PillTitle.Text, typeface, PillTitle.FontSize);
+        double time = Measure(PillTime.Text, new Typeface(PillTime.FontFamily, PillTime.FontStyle, PillTime.FontWeight, PillTime.FontStretch), PillTime.FontSize);
+        _pillEqualizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double equalizer = PillEqualizerSlot.Visibility == Visibility.Visible ? 10 + _pillEqualizer.DesiredSize.Width : 0;
+        // Left inset, cover and its gap, title, gap and clock, equaliser, right inset.
+        double needed = 6 + 24 + 10 + title + 10 + time + equalizer + 14 + 4;
+        double width = Math.Clamp(Math.Ceiling(needed), MediaPillMinWidth, MediaPillMaxWidth);
+        if (Math.Abs(width - _mediaPillWidth) < 0.5)
+            return;
+        _mediaPillWidth = width;
+        if (_mode is Mode.Media or Mode.Activity)
+            Retarget();
     }
 
     // A track is loaded (or just went away): the closed pill wears the cover's colours.
@@ -896,6 +930,7 @@ public partial class IslandWindow : Window, IIslandHost
         }
         SetPillBackdrop(track);
         _pillEqualizer.Tint = track.Tint ?? Colors.White;
+        FitMediaPill();
     }
 
     // The pill shows the blurred cover; without a cover it glows in a flat colour from the player.
@@ -938,6 +973,7 @@ public partial class IslandWindow : Window, IIslandHost
         var track = _media.Current;
         bool show = _settings.GetBool("equalizer") && track != null && track.IsPlaying;
         PillEqualizerSlot.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        FitMediaPill();
         _pillEqualizer.IsPlaying = show && _mode == Mode.Media && IsVisible;
     }
 
@@ -971,6 +1007,8 @@ public partial class IslandWindow : Window, IIslandHost
         string time = now.ToString(is24 ? "HH:mm" : "h:mm");
         CompactTime.Text = time;
         PillTime.Text = time;
+        if (_mediaPillWanted)
+            FitMediaPill();
         HeaderTime.Text = time;
         _clockTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(200, 60000 - now.Second * 1000 - now.Millisecond + 30));
         _clockTimer.Start();
@@ -1110,7 +1148,7 @@ public partial class IslandWindow : Window, IIslandHost
                 break;
             default:
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "usage" => _usageView ?? (FrameworkElement)_mediaView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;

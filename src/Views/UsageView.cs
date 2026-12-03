@@ -14,6 +14,9 @@ namespace NotchIsland.Views;
 // AI plan usage: a ring per limit (session, week) filled to how much is used, with when it resets.
 public sealed class UsageView : Grid, IPanelView
 {
+    // Usage wears a warm terracotta orange of its own rather than the accent.
+    static readonly Color WarmOrange = Color.FromRgb(0xd9, 0x77, 0x57);
+
     readonly UsageService _usage;
     readonly TextBlock _plan = new() { FontSize = 11.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
     readonly Border _planChip;
@@ -57,8 +60,9 @@ public sealed class UsageView : Grid, IPanelView
 
     public void SetActive(bool onScreen)
     {
+        bool cameOn = onScreen && !_active;
         _active = onScreen;
-        if (onScreen)
+        if (cameOn)
         {
             Sync(animate: true);
             _usage.RefreshIfStale();
@@ -97,13 +101,12 @@ public sealed class UsageView : Grid, IPanelView
     static FrameworkElement Card(UsageLimit limit, bool animate)
     {
         double used = Math.Clamp(limit.Percent / 100, 0, 1);
-        var accent = (Application.Current.Resources["Accent"] as SolidColorBrush)?.Color ?? Color.FromRgb(0x0a, 0x84, 0xff);
         var ring = new RingGauge
         {
             Width = 66,
             Height = 66,
             Thickness = 6,
-            RingColor = used >= 0.9 ? Color.FromRgb(0xff, 0x45, 0x3a) : used >= 0.75 ? Color.FromRgb(0xff, 0x9f, 0x0a) : accent,
+            RingColor = WarmOrange,
         };
         var percent = new TextBlock { Text = $"{Math.Round(limit.Percent)}%", FontSize = 15, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var gauge = new Grid { Width = 66, Height = 66, Children = { ring, percent } };

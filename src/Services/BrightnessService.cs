@@ -51,6 +51,43 @@ public sealed class BrightnessService : IDisposable
         }
     }
 
+    int _pending = -1;
+    int _applying;
+
+    // Sets the built-in display's brightness (0..1); the change event follows as for the keys. While a slider is
+    // dragged only the latest value is applied, so slow WMI calls never pile up.
+    public void SetLevel(double level)
+    {
+        if (!IsAvailable)
+            return;
+        int value = (int)Math.Round(Math.Clamp(level, 0, 1) * 100);
+        Level = value / 100.0;
+        System.Threading.Interlocked.Exchange(ref _pending, value);
+        if (System.Threading.Interlocked.Exchange(ref _applying, 1) == 1)
+            return;
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            int next;
+            while ((next = System.Threading.Interlocked.Exchange(ref _pending, -1)) >= 0)
+            {
+                try
+                {
+                    using var searcher = new ManagementObjectSearcher(Scope, "SELECT * FROM WmiMonitorBrightnessMethods WHERE Active = TRUE");
+                    foreach (ManagementObject methods in searcher.Get())
+                    {
+                        using (methods)
+                            methods.InvokeMethod("WmiSetBrightness", new object[] { (uint)1, (byte)next });
+                    }
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"setting brightness failed: {e.Message}");
+                }
+            }
+            System.Threading.Interlocked.Exchange(ref _applying, 0);
+        });
+    }
+
     public void Dispose()
     {
         try

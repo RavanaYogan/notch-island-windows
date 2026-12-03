@@ -16,6 +16,7 @@
     <SolidColorBrush x:Key="CardHover" Color="#E5E5EA"/>
     <SolidColorBrush x:Key="Track" Color="#E5E5EA"/>
     <SolidColorBrush x:Key="Separator" Color="#1F000000"/>
+    <SolidColorBrush x:Key="TileBorder" Color="#26000000"/>
     <SolidColorBrush x:Key="DismissHover" Color="#D1D1D6"/>
     <SolidColorBrush x:Key="DismissFg" Color="#6E6E73"/>
     <SolidColorBrush x:Key="DismissHoverFg" Color="#000000"/>
