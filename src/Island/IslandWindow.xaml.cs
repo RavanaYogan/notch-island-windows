@@ -105,6 +105,8 @@ public partial class IslandWindow : Window, IIslandHost
     MediaView _mediaView;
     NotificationsView _notificationsView;
     ClipboardView _clipboardView;
+    UsageView _usageView;
+    readonly UsageService _usage;
     readonly ClipboardService _clipboard;
     readonly NotificationService _notifications;
     readonly System.Windows.Shapes.Ellipse _unreadDot = new()
@@ -132,6 +134,7 @@ public partial class IslandWindow : Window, IIslandHost
         _notifications = new NotificationService(Dispatcher);
         _power = new PowerService(Dispatcher);
         _clipboard = new ClipboardService(Dispatcher);
+        _usage = new UsageService(settings);
         _bluetooth = new BluetoothAudioService(Dispatcher);
         Surface.Fill = _surfaceBrush;
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
@@ -386,6 +389,12 @@ public partial class IslandWindow : Window, IIslandHost
         var bell = new Grid { Children = { Icons.PathIcon(Icons.Notifications, 16), _unreadDot } };
         AddTab("Notifications", bell, _notificationsView);
         AddTab("Clipboard", Icons.Glyph(Icons.Clipboard, 15), _clipboardView);
+        // The usage tab only exists once its sign-in and address are set in the settings file.
+        if (_usage.IsConfigured)
+        {
+            _usageView = new UsageView(_usage);
+            AddTab("AI usage", Icons.PathIcon(Icons.Sparkle, 15), _usageView);
+        }
         _tabs[0].Tab.IsChecked = true;
         _shownView = _mediaView;
         _mediaView.Visibility = Visibility.Visible;
@@ -487,7 +496,7 @@ public partial class IslandWindow : Window, IIslandHost
     // Services start once the window exists, so their first events find everything ready.
     public void StartServices()
     {
-        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start })
+        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _usage.Start })
         {
             try
             {
@@ -1101,7 +1110,7 @@ public partial class IslandWindow : Window, IIslandHost
                 break;
             default:
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "usage" => _usageView ?? (FrameworkElement)_mediaView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
@@ -1177,7 +1186,7 @@ public partial class IslandWindow : Window, IIslandHost
         if (_hwnd != IntPtr.Zero)
             Native.RemoveClipboardFormatListener(_hwnd);
         _screen?.Dispose();
-        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications, _brightness, _power, _bluetooth })
+        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications, _brightness, _power, _bluetooth, _usage })
         {
             try
             {

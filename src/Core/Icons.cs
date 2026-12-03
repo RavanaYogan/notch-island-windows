@@ -85,6 +85,10 @@ public static class Icons
     public static readonly Geometry Notifications = Freeze(Geometry.Parse(
         "M8,1 A1,1 0 0 0 7,2 V2.1 A4.5,4.5 0 0 0 3.5,6.5 V10 L2,12 V13 H14 V12 L12.5,10 V6.5 A4.5,4.5 0 0 0 9,2.1 V2 " +
         "A1,1 0 0 0 8,1 Z M6,14 A2,2 0 0 0 10,14 Z"));
+    // A four-point sparkle, the usual mark for AI features.
+    public static readonly Geometry Sparkle = Freeze(Geometry.Parse(
+        "M8,0 C8.6,4.6 11.4,7.4 16,8 C11.4,8.6 8.6,11.4 8,16 C7.4,11.4 4.6,8.6 0,8 C4.6,7.4 7.4,4.6 8,0 Z"));
+
     public static readonly Geometry Shelf = Freeze(Geometry.Parse(
         "M7,1 H9 V5 H11.5 L8,8.5 L4.5,5 H7 Z M1,9.5 H5 L6,11.5 H10 L11,9.5 H15 V14 A1,1 0 0 1 14,15 H2 A1,1 0 0 1 1,14 Z"));
 

@@ -32,7 +32,8 @@ public sealed class NotificationsView : Grid, IPanelView
         var title = new TextBlock { Text = "Notifications", FontSize = 14, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
         _clearAll = new Button { Style = Style("TextButton"), Content = "Clear all", VerticalAlignment = VerticalAlignment.Center };
         _clearAll.Click += (_, _) => _feed.ClearAll();
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(4, 0, 0, 8) };
+        // The same right inset as the list (room for its scrollbar) keeps Clear all flush with the cards.
+        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 10, 8) };
         DockPanel.SetDock(_clearAll, Dock.Right);
         header.Children.Add(title);
         header.Children.Add(_clearAll);

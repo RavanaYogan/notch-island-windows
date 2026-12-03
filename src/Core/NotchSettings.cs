@@ -67,6 +67,11 @@ public sealed class NotchSettings
         ["githubUser"] = "",
         ["terminalShell"] = "powershell",
         ["webHome"] = "https://www.bing.com",
+        // AI plan usage: a sign-in file holding an access token, the usage address and one extra "Name: value"
+        // header. All empty by default; the usage tab only appears once they are filled in.
+        ["usageCredentials"] = "",
+        ["usageEndpoint"] = "",
+        ["usageHeader"] = "",
     };
 
     static readonly Dictionary<string, string[]> Allowed = new()
@@ -84,7 +89,7 @@ public sealed class NotchSettings
     };
 
     // Keys the reset button leaves alone, like the GNOME version keeps the clock format.
-    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome" };
+    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader" };
 
     readonly string _directory;
     readonly string _path;

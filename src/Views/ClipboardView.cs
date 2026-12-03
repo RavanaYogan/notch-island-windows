@@ -62,7 +62,7 @@ public sealed class ClipboardView : Grid, IPanelView
         }
         _clear = new Button { Style = Style("TextButton"), Content = "Clear", VerticalAlignment = VerticalAlignment.Center };
         _clear.Click += (_, _) => _clipboard.Clear();
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 10) };
+        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 10, 10) };
         DockPanel.SetDock(_clear, Dock.Right);
         header.Children.Add(chips);
         header.Children.Add(_clear);
