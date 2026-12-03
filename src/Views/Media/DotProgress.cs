@@ -24,6 +24,9 @@ public sealed class DotProgress : FrameworkElement
     bool _dragging;
     bool _playing;
     bool _ticking;
+    // After a seek the chosen point is held for a moment, until the player catches up.
+    double _heldFraction = -1;
+    DateTime _heldUntil;
     double _phase;
     TimeSpan _lastFrame;
     readonly SolidColorBrush _restBrush = new(Color.FromArgb(70, 255, 255, 255));
@@ -71,6 +74,12 @@ public sealed class DotProgress : FrameworkElement
     public void Set(double fraction, bool hasPlayer)
     {
         fraction = double.IsFinite(fraction) ? Math.Clamp(fraction, 0, 1) : 0;
+        if (_heldFraction >= 0)
+        {
+            if (DateTime.UtcNow < _heldUntil && Math.Abs(fraction - _heldFraction) > 0.01)
+                return;
+            _heldFraction = -1;
+        }
         if (_dragging || (Math.Abs(fraction - _fraction) < 0.0005 && hasPlayer == _hasPlayer))
             return;
         _fraction = fraction;
@@ -177,14 +186,17 @@ public sealed class DotProgress : FrameworkElement
         Track(e.GetPosition(this).X);
         _dragging = false;
         ReleaseMouseCapture();
+        _heldFraction = _fraction;
+        _heldUntil = DateTime.UtcNow.AddSeconds(1.5);
         SeekRequested?.Invoke(_fraction);
         e.Handled = true;
     }
 
     void Track(double x)
     {
-        double w = Math.Max(1, ActualWidth);
-        _fraction = Math.Clamp(x / w, 0, 1);
+        // The same span the head is drawn on, so the head lands exactly under the pointer.
+        double start = HeadSize / 2, end = Math.Max(start + 1, ActualWidth - HeadSize / 2);
+        _fraction = Math.Clamp((x - start) / (end - start), 0, 1);
         InvalidateVisual();
     }
 }

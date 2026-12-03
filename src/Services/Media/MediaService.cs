@@ -70,6 +70,9 @@ public sealed class MediaService : IDisposable
         public Color? Glow;
         public double Luminance = 0.5;
         public DateTime LastPlayedAt;
+        // The last play, pause or seek, and the position at that moment.
+        public DateTime StateSince;
+        public TimeSpan StatePosition;
     }
 
     // Sessions live in the players' own processes. A player that stops answering (a busy browser tab, a hung app)
@@ -236,6 +239,23 @@ public sealed class MediaService : IDisposable
             // Some players never refresh the timeline's time stamp; then the reading is taken as of now.
             if (updatedAt == default || updatedAt > DateTime.UtcNow || DateTime.UtcNow - updatedAt > TimeSpan.FromHours(6))
                 updatedAt = DateTime.UtcNow;
+            // Players often report play and pause without a fresh timeline. Without this, a resume would count the
+            // paused time as played (the bar shoots ahead) and a pause would fall back to an older reading. The
+            // position shown at the moment of the change stands until the player reports a newer one.
+            var previous = entry.Track;
+            bool sameItem = previous != null && previous.Title == title && previous.Artist == artist;
+            if (!sameItem)
+                entry.StateSince = default;
+            else if (previous.IsPlaying != state.Playing)
+            {
+                entry.StateSince = DateTime.UtcNow;
+                entry.StatePosition = previous.CurrentPosition;
+            }
+            if (entry.StateSince != default && updatedAt < entry.StateSince.AddMilliseconds(-300))
+            {
+                position = entry.StatePosition;
+                updatedAt = entry.StateSince;
+            }
             var app = AppOf(id);
             entry.Track = new MediaTrack
             {
@@ -399,6 +419,9 @@ public sealed class MediaService : IDisposable
         if (entry.Track == null)
             return;
         entry.Track = change(entry.Track);
+        // A play, pause or seek from the notch stands until the player reports a newer position.
+        entry.StateSince = entry.Track.PositionAt;
+        entry.StatePosition = entry.Track.Position;
         await Publish();
     }
 
