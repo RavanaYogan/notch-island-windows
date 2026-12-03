@@ -90,6 +90,7 @@ public partial class IslandWindow : Window, IIslandHost
     ScreenWatcher _screen;
     readonly MediaService _media;
     readonly AudioService _audio = AudioService.Default;
+    readonly BrightnessService _brightness = new();
     DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
     bool _mediaPillWanted;
     object _pillCoverSource;
@@ -428,12 +429,13 @@ public partial class IslandWindow : Window, IIslandHost
         _notifications.Changed += () => _unreadDot.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         _notifications.Arrived += OnNotificationArrived;
         _audio.Changed += own => Dispatcher.BeginInvoke(() => OnVolumeChanged(own));
+        _brightness.Changed += level => Dispatcher.BeginInvoke(() => OnBrightnessChanged(level));
     }
 
     // Services start once the window exists, so their first events find everything ready.
     public void StartServices()
     {
-        foreach (var start in new Action[] { _media.Start, _notifications.Start })
+        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start })
         {
             try
             {
@@ -886,6 +888,14 @@ public partial class IslandWindow : Window, IIslandHost
         ShowActivity(new ActivityInfo(glyph, "", $"{Math.Round(_audio.Volume * 100)}%", level, 1.5, LevelBrush: Brushes.White));
     }
 
+    // Brightness keys and the quick settings slider show the level the same way as volume.
+    void OnBrightnessChanged(double level)
+    {
+        if (DateTime.Now < _audioQuietUntil || !_settings.GetBool("osd") || !IsVisible || _mode == Mode.Expanded)
+            return;
+        ShowActivity(new ActivityInfo(Icons.Brightness, "", $"{Math.Round(level * 100)}%", level, 1.5, LevelBrush: Brushes.White));
+    }
+
     void PopActivityIcon()
     {
         var pop = new DoubleAnimation(0.3, 1, TimeSpan.FromMilliseconds(420))
@@ -1068,7 +1078,7 @@ public partial class IslandWindow : Window, IIslandHost
     {
         base.OnClosed(e);
         _screen?.Dispose();
-        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications })
+        foreach (var disposable in new IDisposable[] { _mediaView, _media, _notifications, _brightness })
         {
             try
             {
