@@ -19,6 +19,7 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
     readonly object _gate = new();
     CoreAudio.IMMDeviceEnumerator _enumerator;
     CoreAudio.IAudioEndpointVolume _endpoint;
+    CoreAudio.IAudioMeterInformation _meter;
     double _volume;
     bool _muted;
 
@@ -90,6 +91,21 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
         }
     }
 
+    // 0..1 peak of what the speakers or headphones are playing right now, for the music visualiser; -1 when the
+    // device has no meter.
+    public double Peak
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_meter == null || _meter.GetPeakValue(out float peak) != 0)
+                    return -1;
+                return peak;
+            }
+        }
+    }
+
     // A volume key press handled by the notch instead of Windows (so Windows' own flyout stays away): 2% a press
     // like Windows, and any press lifts mute. It reports as not the notch's own change, so the volume pill shows.
     public void StepFromKey(int direction)
@@ -139,12 +155,20 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
                 Marshal.ReleaseComObject(_endpoint);
                 _endpoint = null;
             }
+            if (_meter != null)
+            {
+                Marshal.ReleaseComObject(_meter);
+                _meter = null;
+            }
             if (_enumerator == null || _enumerator.GetDefaultAudioEndpoint(CoreAudio.ERender, CoreAudio.EMultimedia, out var device) != 0 || device == null)
                 return;
             var iid = CoreAudio.IidAudioEndpointVolume;
             if (device.Activate(ref iid, CoreAudio.ClsctxAll, IntPtr.Zero, out var instance) != 0)
                 return;
             _endpoint = (CoreAudio.IAudioEndpointVolume)instance;
+            var meterIid = CoreAudio.IidAudioMeterInformation;
+            if (device.Activate(ref meterIid, CoreAudio.ClsctxAll, IntPtr.Zero, out var meter) == 0)
+                _meter = meter as CoreAudio.IAudioMeterInformation;
             _endpoint.GetMasterVolumeLevelScalar(out float level);
             _endpoint.GetMute(out bool muted);
             _volume = level;

@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 using NotchIsland.Core;
@@ -10,8 +11,8 @@ using NotchIsland.Views.Media;
 
 namespace NotchIsland.Views;
 
-// Quick settings in the open notch: Wi-Fi, Bluetooth, dark mode and Settings tiles; volume and brightness sliders;
-// the battery; and lock, sleep, restart and shut down. Restart and shut down ask for a second tap.
+// Quick settings in the open notch: Wi-Fi, Bluetooth, dark mode and Settings tiles; tall rounded volume and
+// brightness sliders of their own beside them; the battery; and lock, sleep, restart and shut down. Restart and shut down ask for a second tap.
 public sealed class ControlCentreView : Grid, IPanelView
 {
     readonly ControlCentreService _controls;
@@ -21,10 +22,8 @@ public sealed class ControlCentreView : Grid, IPanelView
     readonly IIslandHost _host;
 
     readonly Tile _wifi, _bluetooth, _dark, _settings;
-    readonly FlatSlider _volume = new(150, 6);
-    readonly FlatSlider _brightnessSlider = new(150, 6);
-    readonly TextBlock _volumeGlyph = Icons.Glyph(Icons.VolumeHigh, 13);
-    readonly FrameworkElement _brightnessRow;
+    readonly TextBlock _volumeGlyph = Icons.Glyph(Icons.VolumeHigh, 15);
+    readonly LevelPill _volume, _brightnessPill;
     readonly TextBlock _battery = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _batteryGlyph = Icons.Glyph(Icons.Battery, 14);
     readonly Button _restart, _shutDown;
@@ -55,9 +54,9 @@ public sealed class ControlCentreView : Grid, IPanelView
             tiles.Children.Add(tile);
         }
 
-        // Sliders card.
-        _volume.FollowTheme();
-        _brightnessSlider.FollowTheme();
+        // Volume and brightness, each a tall rounded slider of its own.
+        _volume = new LevelPill(_volumeGlyph, "Volume");
+        _brightnessPill = new LevelPill(Icons.Glyph(Icons.Brightness, 15), "Brightness");
         _volume.ValueChanged += value =>
         {
             _audio.Volume = value;
@@ -65,21 +64,15 @@ public sealed class ControlCentreView : Grid, IPanelView
                 _audio.IsMuted = value <= 0;
             SyncVolumeGlyph(value);
         };
-        _brightnessSlider.ValueChanged += value => _brightness.SetLevel(value);
-        var mute = new Button { Style = Style("BareButton"), Content = _volumeGlyph, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "Mute" };
-        mute.Click += (_, _) => _audio.IsMuted = !_audio.IsMuted;
-        var sliders = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sliders.Children.Add(SliderRow("Volume", mute, _volume));
-        _brightnessRow = SliderRow("Brightness", Icons.Glyph(Icons.Brightness, 13), _brightnessSlider);
-        _brightnessRow.Margin = new Thickness(0, 12, 0, 0);
-        sliders.Children.Add(_brightnessRow);
-        var slidersCard = Card(sliders);
-        slidersCard.Margin = new Thickness(8, 0, 0, 0);
+        _brightnessPill.ValueChanged += value => _brightness.SetLevel(value);
+        _volume.Margin = new Thickness(8, 0, 0, 0);
+        _brightnessPill.Margin = new Thickness(8, 0, 0, 0);
+        var sliders = new UniformGrid { Rows = 1, Children = { _volume, _brightnessPill } };
 
         var top = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(tiles, Dock.Left);
         top.Children.Add(tiles);
-        top.Children.Add(slidersCard);
+        top.Children.Add(sliders);
 
         // Battery and power.
         var battery = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -147,24 +140,6 @@ public sealed class ControlCentreView : Grid, IPanelView
         return card;
     }
 
-    static FrameworkElement SliderRow(string name, FrameworkElement icon, FlatSlider slider)
-    {
-        var label = new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-        icon.Width = 18;
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        slider.Margin = new Thickness(8, 0, 0, 0);
-        slider.Width = double.NaN;
-        slider.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var row = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(icon, Dock.Left);
-        row.Children.Add(icon);
-        row.Children.Add(slider);
-        var stack = new StackPanel();
-        stack.Children.Add(label);
-        stack.Children.Add(row);
-        return stack;
-    }
-
     static Button PowerButton(string glyph, string tip, Action action)
     {
         var button = new Button
@@ -222,9 +197,9 @@ public sealed class ControlCentreView : Grid, IPanelView
         if (!_volume.IsDragging)
             _volume.Value = volume;
         SyncVolumeGlyph(volume);
-        _brightnessRow.Visibility = _brightness.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
-        if (!_brightnessSlider.IsDragging)
-            _brightnessSlider.Value = _brightness.Level;
+        _brightnessPill.Visibility = _brightness.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
+        if (!_brightnessPill.IsDragging)
+            _brightnessPill.Value = _brightness.Level;
     }
 
     void SyncVolumeGlyph(double level) =>
@@ -244,6 +219,105 @@ public sealed class ControlCentreView : Grid, IPanelView
         _batteryGlyph.Foreground = _power.IsPluggedIn ? StateColors.Idle : percent <= 20 ? StateColors.Critical : null;
         if (_batteryGlyph.Foreground == null)
             _batteryGlyph.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+    }
+
+    // A tall rounded slider like a phone's control centre: it fills from the bottom with the level, the icon sits at
+    // the foot and the percentage at the top. Drag or click anywhere on it, or scroll over it.
+    sealed class LevelPill : Border
+    {
+        const double Radius = 20;
+        readonly Border _fill;
+        readonly TextBlock _percent = new() { FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
+        readonly TextBlock _icon;
+        readonly RectangleGeometry _shape = new() { RadiusX = Radius, RadiusY = Radius };
+        double _value;
+        bool _dragging;
+
+        public LevelPill(TextBlock icon, string tip)
+        {
+            CornerRadius = new CornerRadius(Radius);
+            SetResourceReference(BackgroundProperty, "Card");
+            Cursor = System.Windows.Input.Cursors.Hand;
+            ToolTip = tip;
+            Clip = _shape;
+            _fill = new Border { VerticalAlignment = VerticalAlignment.Bottom, Height = 0 };
+            _fill.SetResourceReference(Border.BackgroundProperty, "Fg");
+            _icon = icon;
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            icon.VerticalAlignment = VerticalAlignment.Bottom;
+            icon.Margin = new Thickness(0, 0, 0, 13);
+            Typography.SetNumeralAlignment(_percent, FontNumeralAlignment.Tabular);
+            Child = new Grid { Children = { _fill, _percent, _icon } };
+            SizeChanged += (_, _) =>
+            {
+                _shape.Rect = new Rect(0, 0, ActualWidth, ActualHeight);
+                Show(_value);
+            };
+        }
+
+        public event Action<double> ValueChanged;
+        public bool IsDragging => _dragging;
+
+        public double Value
+        {
+            get => _value;
+            set
+            {
+                if (!_dragging)
+                    Show(value);
+            }
+        }
+
+        // The icon and the percentage turn dark once the white fill reaches them, so they stay readable.
+        void Show(double value)
+        {
+            _value = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 1);
+            double height = ActualHeight;
+            double filled = Math.Round(height * _value);
+            _fill.Height = filled;
+            _percent.Text = $"{Math.Round(_value * 100)}%";
+            bool iconCovered = filled > 24;
+            bool percentCovered = filled > height - 26;
+            _icon.SetResourceReference(TextBlock.ForegroundProperty, iconCovered ? "Bg" : "Fg");
+            _percent.SetResourceReference(TextBlock.ForegroundProperty, percentCovered ? "Bg" : "Fg2");
+        }
+
+        protected override void OnMouseLeftButtonDown(System.Windows.Input.MouseButtonEventArgs e)
+        {
+            _dragging = true;
+            CaptureMouse();
+            Track(e);
+            e.Handled = true;
+        }
+
+        protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e)
+        {
+            if (_dragging)
+                Track(e);
+        }
+
+        protected override void OnMouseLeftButtonUp(System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (!_dragging)
+                return;
+            Track(e);
+            _dragging = false;
+            ReleaseMouseCapture();
+            e.Handled = true;
+        }
+
+        protected override void OnMouseWheel(System.Windows.Input.MouseWheelEventArgs e)
+        {
+            Show(_value + Math.Sign(e.Delta) * 0.04);
+            ValueChanged?.Invoke(_value);
+            e.Handled = true;
+        }
+
+        void Track(System.Windows.Input.MouseEventArgs e)
+        {
+            Show(1 - e.GetPosition(this).Y / Math.Max(1, ActualHeight));
+            ValueChanged?.Invoke(_value);
+        }
     }
 
     // A quick-settings tile: a round icon that fills with the accent when on, the name and its state.

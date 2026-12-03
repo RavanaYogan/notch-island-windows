@@ -5,14 +5,14 @@ using System.Windows.Media;
 
 namespace NotchIsland.Views.Media;
 
-// The track's progress as a row of dots. The played dots are in the cover tint and, while music plays, keep
-// flowing toward the play head with a soft shimmer running through them; the rest are faint and still. A larger
+// The track's progress. The played part is a row of dots in the cover tint that, while music plays, keep flowing
+// toward the play head with a soft shimmer running through them; what remains is a plain faint line. A larger
 // white dot marks the play head. Click or drag to seek when the player allows it.
 public sealed class DotProgress : FrameworkElement
 {
     const double Spacing = 7;
     const double PlayedSize = 3.6;
-    const double RestSize = 2.6;
+    const double LineThickness = 3;
     const double HeadSize = 10;
     const double FlowSpeed = 14;       // pixels per second
     const double ShimmerLength = 70;   // pixels per shimmer wave
@@ -115,11 +115,13 @@ public sealed class DotProgress : FrameworkElement
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         double head = _hasPlayer ? start + _fraction * (end - start) : start;
 
-        // Still, faint dots after the play head.
-        double firstRest = head + Spacing;
-        double restOffset = (firstRest - start) % Spacing;
-        for (double x = firstRest + (restOffset > 0 ? Spacing - restOffset : 0); x <= end + 0.01; x += Spacing)
-            dc.DrawEllipse(_restBrush, null, new Point(x, mid), RestSize / 2, RestSize / 2);
+        // What remains: a plain, faint line from the play head to the end.
+        double lineStart = _hasPlayer ? head : start - LineThickness / 2;
+        if (end + LineThickness / 2 > lineStart)
+        {
+            var line = new Rect(lineStart, mid - LineThickness / 2, end + LineThickness / 2 - lineStart, LineThickness);
+            dc.DrawRoundedRectangle(_restBrush, null, line, LineThickness / 2, LineThickness / 2);
+        }
 
         if (_hasPlayer && head > start + Spacing / 2)
         {

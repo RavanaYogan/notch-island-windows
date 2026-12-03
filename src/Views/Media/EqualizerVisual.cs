@@ -10,8 +10,9 @@ using NotchIsland.Core;
 
 namespace NotchIsland.Views.Media;
 
-// Four small columns that dance while music plays: bars that stretch, pixel stacks that light up, or dots that
-// bounce. Each column glides to a new random level every step with a sine ease, so the motion never stops dead.
+// The little visualiser beside a playing track. The default wave is the island's own (see WaveVisualizer): slim
+// bars that follow the music. The other looks are four small columns: bars that stretch, pixel stacks that light
+// up, or dots that bounce, each gliding to a new random level every step with a sine ease.
 public sealed class EqualizerVisual : StackPanel
 {
     const int Columns = 4;
@@ -25,7 +26,8 @@ public sealed class EqualizerVisual : StackPanel
     readonly DispatcherTimer _timer = new();
     readonly List<Action<bool>> _steps = new();
     readonly SolidColorBrush _brush = new(Colors.White);
-    string _style = "pixels";
+    readonly WaveVisualizer _wave = new();
+    string _style = "wave";
     double _speed = 1;
     bool _playing;
 
@@ -36,14 +38,18 @@ public sealed class EqualizerVisual : StackPanel
         IsHitTestVisible = false;
         _timer.Tick += (_, _) => Step(animate: true);
         IsVisibleChanged += (_, _) => Sync();
-        SetLook("pixels", "medium", 1);
+        SetLook("wave", "medium", 1);
     }
 
     // Colour of every mark: the cover tint, or white.
     public Color Tint
     {
         get => _brush.Color;
-        set => _brush.Color = value;
+        set
+        {
+            _brush.Color = value;
+            _wave.Tint = value;
+        }
     }
 
     public bool IsPlaying
@@ -60,12 +66,22 @@ public sealed class EqualizerVisual : StackPanel
 
     public void SetLook(string style, string size, double speed)
     {
-        _style = style is "bars" or "pixels" or "dots" ? style : "pixels";
+        _style = style is "bars" or "pixels" or "dots" or "wave" ? style : "wave";
         _speed = speed > 0 ? speed : 1;
         var look = NotchSettings.EqualizerSizes.TryGetValue(size ?? "", out var s) ? s : NotchSettings.EqualizerSizes["medium"];
         double width = look.Width, height = look.Height, gap = look.Gap, pixel = look.Pixel;
+        _timer.Stop();
+        _wave.Active = false;
         Children.Clear();
         _steps.Clear();
+        if (_style == "wave")
+        {
+            _wave.SetScale(size switch { "small" => 0.8, "large" => 1.2, _ => 1 });
+            Children.Add(_wave);
+            Height = _wave.Height;
+            Sync();
+            return;
+        }
         for (int i = 0; i < Columns; i++)
         {
             var (column, step) = _style switch
@@ -87,6 +103,12 @@ public sealed class EqualizerVisual : StackPanel
     void Sync()
     {
         bool run = _playing && IsVisible;
+        if (_style == "wave")
+        {
+            _wave.IsPlaying = _playing;
+            _wave.Active = IsVisible;
+            return;
+        }
         if (run && !_timer.IsEnabled)
         {
             Step(animate: true);

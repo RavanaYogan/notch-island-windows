@@ -441,31 +441,75 @@ public sealed class MediaService : IDisposable
         }
     }
 
-    // Browsers hand over video thumbnails padded with black bars; the bars are cut so the picture fills the card.
+    // Browsers hand over video thumbnails padded with bars: black above and below a widescreen video, or coloured
+    // bars either side of a square album cover (music videos and "Topic" tracks). Bars of one flat colour, the same
+    // width on both sides, are cut off so the picture itself fills the card.
     static BitmapSource TrimLetterbox(BitmapSource source)
     {
         var bgra = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         int width = bgra.PixelWidth, height = bgra.PixelHeight, stride = width * 4;
+        if (width < 16 || height < 16)
+            return source;
         var pixels = new byte[stride * height];
         bgra.CopyPixels(pixels, stride, 0);
-        bool IsDarkRow(int y)
+        const int Tolerance = 26;
+
+        (int B, int G, int R) At(int x, int y)
         {
-            for (int x = 0; x < width; x += 4)
-            {
-                int i = y * stride + x * 4;
-                if (pixels[i] > 24 || pixels[i + 1] > 24 || pixels[i + 2] > 24)
+            int i = y * stride + x * 4;
+            return (pixels[i], pixels[i + 1], pixels[i + 2]);
+        }
+        static bool Near((int B, int G, int R) a, (int B, int G, int R) b) =>
+            Math.Abs(a.B - b.B) <= Tolerance && Math.Abs(a.G - b.G) <= Tolerance && Math.Abs(a.R - b.R) <= Tolerance;
+        bool FlatColumn(int x, (int, int, int) color)
+        {
+            for (int y = 0; y < height; y += 2)
+                if (!Near(At(x, y), color))
                     return false;
-            }
             return true;
         }
-        int top = 0, bottom = height - 1;
-        while (top < height / 3 && IsDarkRow(top))
+        bool FlatRow(int y, (int, int, int) color)
+        {
+            for (int x = 0; x < width; x += 2)
+                if (!Near(At(x, y), color))
+                    return false;
+            return true;
+        }
+
+        // Each side's bar is measured against the colour at the middle of that edge.
+        var leftColor = At(0, height / 2);
+        var rightColor = At(width - 1, height / 2);
+        var topColor = At(width / 2, 0);
+        var bottomColor = At(width / 2, height - 1);
+        int left = 0, right = 0, top = 0, bottom = 0;
+        while (left < width * 0.3 && FlatColumn(left, leftColor))
+            left++;
+        while (right < width * 0.3 && FlatColumn(width - 1 - right, rightColor))
+            right++;
+        while (top < height * 0.3 && FlatRow(top, topColor))
             top++;
-        while (bottom > height * 2 / 3 && IsDarkRow(bottom))
-            bottom--;
-        if (top < 4 && height - 1 - bottom < 4)
+        while (bottom < height * 0.3 && FlatRow(height - 1 - bottom, bottomColor))
+            bottom++;
+
+        // Real padding is the same on both sides; a picture that merely has a plain edge on one side is left alone.
+        static bool Pair(int a, int b, int size) => a >= 4 && b >= 4 && Math.Abs(a - b) <= 3 + size * 0.03;
+        bool sides = Pair(left, right, width) && Near(leftColor, rightColor);
+        bool ends = Pair(top, bottom, height) && Near(topColor, bottomColor);
+        if (!sides && !ends)
             return source;
-        var cropped = new CroppedBitmap(source, new Int32Rect(0, top, width, bottom - top + 1));
+        // A pixel or two more takes off the soft seam compression leaves at the bar's edge.
+        int x0 = sides ? Math.Min(left + 2, width / 3) : 0, x1 = sides ? width - Math.Min(right + 2, width / 3) : width;
+        int y0 = ends ? Math.Min(top + 2, height / 3) : 0, y1 = ends ? height - Math.Min(bottom + 2, height / 3) : height;
+        if (x1 - x0 < 8 || y1 - y0 < 8)
+            return source;
+        // Side bars frame a square cover; bars above and below frame a wide video. Anything else is a dark or plain
+        // picture edge, not padding.
+        double aspect = (x1 - x0) / (double)(y1 - y0);
+        if (sides && !ends && (aspect < 0.8 || aspect > 1.25))
+            return source;
+        if (ends && !sides && aspect < 1.3)
+            return source;
+        var cropped = new CroppedBitmap(source, new Int32Rect(x0, y0, x1 - x0, y1 - y0));
         cropped.Freeze();
         return cropped;
     }

@@ -399,9 +399,10 @@ public partial class IslandWindow : Window, IIslandHost
         _clipboardView = new ClipboardView(_clipboard);
         BackdropHost.Children.Add(_mediaView.Backdrop);
 
-        AddTab("Media", Icons.Glyph(Icons.Music, 15), _mediaView);
+        // Notifications sit at the left end, the music next to them; the media tab is still the one shown first.
         var bell = new Grid { Children = { Icons.PathIcon(Icons.Notifications, 16), _unreadDot } };
         AddTab("Notifications", bell, _notificationsView);
+        AddTab("Media", Icons.Glyph(Icons.Music, 15), _mediaView);
         AddTab("Clipboard", Icons.Glyph(Icons.Clipboard, 15), _clipboardView);
         // The usage tab only exists once its sign-in and address are set in the settings file.
         if (_usage.IsConfigured)
@@ -413,7 +414,7 @@ public partial class IslandWindow : Window, IIslandHost
         }
         _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power);
         AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
-        _tabs[0].Tab.IsChecked = true;
+        _tabs.First(t => t.View == _mediaView).Tab.IsChecked = true;
         _shownView = _mediaView;
         _mediaView.Visibility = Visibility.Visible;
         _mediaView.Opacity = 1;

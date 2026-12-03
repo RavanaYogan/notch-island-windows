@@ -82,6 +82,15 @@ public static class CoreAudio
         [PreserveSig] int OnNotify(IntPtr notifyData);
     }
 
+    public static readonly Guid IidAudioMeterInformation = new("C02216F6-8C67-4B5B-9D00-D008E73E0064");
+
+    // The output's peak level, as the sound mixer meters it.
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float peak);
+    }
+
     // AUDIO_VOLUME_NOTIFICATION_DATA, up to the master volume.
     [StructLayout(LayoutKind.Sequential)]
     public struct VolumeNotification
