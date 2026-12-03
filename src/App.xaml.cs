@@ -29,7 +29,7 @@ public partial class App : Application
             RunSnapshot(e.Args);
             return;
         }
-        _singleInstance = new Mutex(true, @"Local\NotchIsland.SingleInstance", out bool isFirst);
+        _singleInstance = new Mutex(true, InstanceName, out bool isFirst);
         // After a restart by the watchdog the old copy may take a moment to go away.
         if (!isFirst && Array.IndexOf(e.Args, RestartedArg) >= 0)
             isFirst = WaitForInstance(_singleInstance);
@@ -160,8 +160,18 @@ public partial class App : Application
             Current.Resources["Accent"] = new SolidColorBrush(color);
     }
 
+    // A development build runs beside the installed copy and leaves its startup entry alone.
+#if DEBUG
+    const string InstanceName = @"Local\NotchIsland.SingleInstance.Dev";
+#else
+    const string InstanceName = @"Local\NotchIsland.SingleInstance";
+#endif
+
     public static void SetStartWithWindows(bool enabled)
     {
+#if DEBUG
+        return;
+#endif
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(RunKey);
