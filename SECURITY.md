@@ -58,6 +58,7 @@ To stand in for Windows' own controls, the app uses these Windows features:
 | Wi-Fi, Bluetooth and radio APIs | The control centre's tiles and lists. |
 | Per-user registry values | Night light, nearby sharing, dark or light mode and Start with Windows. |
 | Agent session files (read only) | The AI session dots and alerts. |
+| Window list | The app switcher reads the titles and icons of open windows and brings the one you pick to the front. |
 
 You can turn off the keyboard features in the settings (`osd`, `quickSettings`).
 

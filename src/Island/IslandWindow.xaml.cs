@@ -44,6 +44,8 @@ public partial class IslandWindow : Window, IIslandHost
     const double MediaRadius = 16;
     const double OpenRadius = 26;
     const double CompactEar = 8;
+    // The island shape floats this far under the screen's top edge.
+    const double IslandGap = 8;
     const double OpenEar = 14;
     const double SlimHeight = 6;
     const double CompactWindowHeight = 96;
@@ -70,6 +72,16 @@ public partial class IslandWindow : Window, IIslandHost
     readonly Spring _height = new(PillHeight);
     readonly Spring _radius = new(CompactRadius);
     readonly Spring _ear = new(CompactEar);
+    readonly Spring _gap = new(0);
+    readonly TranslateTransform _stageShift = new();
+    // The gap above the island still catches the pointer, so pushing it to the screen's edge opens the island.
+    readonly Border _gapCatcher = new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+        VerticalAlignment = VerticalAlignment.Top,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Height = 0,
+    };
     readonly Spring _light = new(0);
     readonly Spring _crossfade = new(1);
     readonly Spring _contentPop = new(1);
@@ -124,6 +136,18 @@ public partial class IslandWindow : Window, IIslandHost
     UsageView _usageView;
     WebSitesView _webView;
     HomeView _homeView;
+    AppearanceView _appearanceView;
+
+    // The app switcher beside the control centre's tab.
+    TextBlock _switchGlyph;
+    Image _switchIcon;
+    readonly TextBlock _switchLabel = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed, Margin = new Thickness(10, 0, 0, 0) };
+    readonly DispatcherTimer _switchReset = new() { Interval = TimeSpan.FromSeconds(1.6) };
+    List<AppWindow> _switchList;
+    int _switchIndex;
+    double _switchWheel;
+    // Snapshot renders can show the island shape whatever the settings say.
+    bool _forceIsland;
     ControlCentreView _controlView;
     readonly ControlCentreService _controls;
     readonly UsageService _usage;
@@ -174,6 +198,8 @@ public partial class IslandWindow : Window, IIslandHost
         _agents = new AgentSessions(Dispatcher, settings);
         CompactLayer.Children.Add(_agentDot);
         Surface.Fill = _surfaceBrush;
+        Stage.RenderTransform = _stageShift;
+        Stage.Children.Insert(0, _gapCatcher);
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
         ExpandedLayer.Width = NotchSettings.PanelWidths[settings.GetString("panelWidth")];
         ActivityTrackSlot.Content = _activityBar;
@@ -462,8 +488,11 @@ public partial class IslandWindow : Window, IIslandHost
             // Usage wears its own warm orange when picked, like its rings.
             _tabs[^1].Tab.Resources["Accent"] = Icons.BrushOf("#D97757");
         }
+        _appearanceView = new AppearanceView(_settings);
+        AddTab("Appearance", Icons.Glyph(Icons.Palette, 15), _appearanceView);
         _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power, _bluetooth);
         AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
+        TabStrip.Children.Add(BuildSwitcher());
         _tabs.First(t => t.View == _homeView).Tab.IsChecked = true;
         _shownView = _homeView;
         _homeView.Visibility = Visibility.Visible;
@@ -663,7 +692,7 @@ public partial class IslandWindow : Window, IIslandHost
         double stageWidth = Stage.ActualWidth > 0 ? Stage.ActualWidth : Width;
         double half = Math.Max(_width.Value, _width.Target) / 2 + Math.Max(0, _ear.Value) + 8;
         double height = Math.Max(_height.Value, _height.Target) + 8;
-        return Math.Abs(point.X - stageWidth / 2) <= half && point.Y >= -4 && point.Y <= height;
+        return Math.Abs(point.X - stageWidth / 2) <= half && point.Y >= -4 - Math.Max(0, _gap.Value) && point.Y <= height;
     }
 
     void GuardHover()
@@ -804,6 +833,10 @@ public partial class IslandWindow : Window, IIslandHost
     void Retarget(bool snap = false)
     {
         var (width, height, radius, ear) = TargetOf(_mode);
+        bool island = IsIsland;
+        _gap.Target = island ? IslandGap : 0;
+        if (island)
+            ear = 0;
         _pillBackdrop.Target = MediaLoaded && _mode is Mode.Media or Mode.Activity ? 1 : 0;
         if (snap)
             _pillBackdrop.Snap(_pillBackdrop.Target);
@@ -819,6 +852,7 @@ public partial class IslandWindow : Window, IIslandHost
             _height.Snap(height);
             _radius.Snap(radius);
             _ear.Snap(ear);
+            _gap.Snap(_gap.Target);
         }
         EnsureAnimating();
     }
@@ -847,6 +881,7 @@ public partial class IslandWindow : Window, IIslandHost
         moving |= _height.Step(dt, _height.Target >= _height.Value ? SpringSpec.Open : SpringSpec.Close);
         moving |= _radius.Step(dt, SpringSpec.Fade);
         moving |= _ear.Step(dt, SpringSpec.Fade);
+        moving |= _gap.Step(dt, SpringSpec.Fade);
         moving |= _light.Step(dt, SpringSpec.Fade);
         moving |= _crossfade.Step(dt, SpringSpec.Fade);
         moving |= _contentPop.Step(dt, SpringSpec.Pop);
@@ -923,8 +958,29 @@ public partial class IslandWindow : Window, IIslandHost
         double ear = Math.Max(0, Math.Min(_ear.Value, h * 0.75));
         double x0 = cx - w / 2, x1 = cx + w / 2;
 
+        // The island floats under the screen's edge with all four corners round; the notch hangs from it.
+        double gap = Math.Max(0, _gap.Value);
+        _stageShift.Y = gap;
+        _gapCatcher.Height = gap;
+        _gapCatcher.Width = w;
+        _gapCatcher.Margin = new Thickness(0, -gap, 0, 0);
+        double topRadius = r * Math.Clamp(gap / IslandGap, 0, 1);
         var geometry = new StreamGeometry();
         using (var ctx = geometry.Open())
+        if (topRadius > 0.5)
+        {
+            ear = 0;
+            ctx.BeginFigure(new Point(x0 + topRadius, 0), true, true);
+            ctx.LineTo(new Point(x1 - topRadius, 0), true, false);
+            ctx.ArcTo(new Point(x1, topRadius), new Size(topRadius, topRadius), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(x1, h - r), true, false);
+            ctx.ArcTo(new Point(x1 - r, h), new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(x0 + r, h), true, false);
+            ctx.ArcTo(new Point(x0, h - r), new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(x0, topRadius), true, false);
+            ctx.ArcTo(new Point(x0 + topRadius, 0), new Size(topRadius, topRadius), 0, false, SweepDirection.Clockwise, true, false);
+        }
+        else
         {
             // Flush with the screen top; the top corners flare out into the screen edge like a notch.
             ctx.BeginFigure(new Point(x0 - ear, 0), true, true);
@@ -1153,8 +1209,11 @@ public partial class IslandWindow : Window, IIslandHost
         _pillEqualizer.IsPlaying = show && _mode == Mode.Media && IsVisible;
     }
 
+    bool IsIsland => _forceIsland || _settings.GetString("shape") == "island";
+
+    // The pill's visualizer is picked in Appearance; the music card's keeps the equalizer style.
     void ApplyEqualizerLook() =>
-        _pillEqualizer.SetLook(_settings.GetString("equalizerStyle"), _settings.GetString("equalizerSize"),
+        _pillEqualizer.SetLook(_settings.GetString("pillVisualizer"), _settings.GetString("equalizerSize"),
             NotchSettings.MotionSpeeds[_settings.GetString("equalizerSpeed")]);
 
     // ---------------------------------------------------------------- Notifications
@@ -1173,6 +1232,95 @@ public partial class IslandWindow : Window, IIslandHost
         string title = string.IsNullOrWhiteSpace(item.Title) ? (string.IsNullOrWhiteSpace(item.AppName) ? "Notification" : item.AppName) : item.Title;
         string detail = string.IsNullOrWhiteSpace(item.Body) ? item.AppName : item.Body.Replace('\n', ' ');
         ShowAlert(new AlertInfo(Icons.Info, title, detail, NotificationAlertSeconds, Image: item.AppIcon));
+    }
+
+    // ---------------------------------------------------------------- App switcher
+
+    // A header button beside the control centre: scroll over it to step through the open apps, front to back, each one
+    // brought to the front as it comes up, with its icon in the button and its title in the header. A click goes back
+    // to the previous app, like a quick Alt+Tab.
+    ToggleButton BuildSwitcher()
+    {
+        _switchGlyph = Icons.Glyph(Icons.TaskView, 15);
+        _switchGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+        _switchGlyph.VerticalAlignment = VerticalAlignment.Center;
+        _switchIcon = new Image { Width = 18, Height = 18, Visibility = Visibility.Collapsed };
+        RenderOptions.SetBitmapScalingMode(_switchIcon, BitmapScalingMode.HighQuality);
+        var button = new ToggleButton
+        {
+            Style = (Style)FindResource("HeaderButton"),
+            Content = new Grid { Children = { _switchGlyph, _switchIcon } },
+            ToolTip = "Switch apps: scroll here, or click for the previous app",
+            Margin = new Thickness(10, 0, 0, 0),
+        };
+        button.Click += (_, _) =>
+        {
+            button.IsChecked = false;
+            StepApps(1, fresh: true);
+        };
+        button.PreviewMouseWheel += (_, e) =>
+        {
+            e.Handled = true;
+            // A touchpad sends small steps; one app per notch's worth of them.
+            _switchWheel += e.Delta;
+            while (Math.Abs(_switchWheel) >= 120)
+            {
+                int direction = _switchWheel < 0 ? 1 : -1;
+                _switchWheel += direction * 120;
+                StepApps(direction, fresh: false);
+            }
+        };
+        _switchReset.Tick += (_, _) =>
+        {
+            _switchReset.Stop();
+            _switchList = null;
+            _switchWheel = 0;
+            _switchIcon.Visibility = Visibility.Collapsed;
+            _switchGlyph.Visibility = Visibility.Visible;
+            _switchLabel.Visibility = Visibility.Collapsed;
+            HeaderTime.Opacity = 1;
+        };
+
+        // The title shows where the clock is, for as long as the switching goes on.
+        Header.Children.Remove(HeaderTime);
+        var right = new Grid { Children = { HeaderTime, _switchLabel } };
+        DockPanel.SetDock(right, Dock.Right);
+        Header.Children.Add(right);
+        _switchLabel.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+        return button;
+    }
+
+    // The list is taken once when switching starts, so the order holds while the apps come to the front in turn.
+    void StepApps(int direction, bool fresh)
+    {
+        if (fresh || _switchList == null)
+        {
+            _switchList = AppWindows.List();
+            _switchIndex = 0;
+        }
+        _switchReset.Stop();
+        _switchReset.Start();
+        if (_switchList.Count < 2)
+        {
+            ShowSwitchLabel(_switchList.Count == 0 ? "No apps open" : "No other apps open");
+            return;
+        }
+        int count = _switchList.Count;
+        _switchIndex = ((_switchIndex + direction) % count + count) % count;
+        var target = _switchList[_switchIndex];
+        AppWindows.Activate(target.Handle);
+        var icon = AppWindows.IconOf(target.Handle);
+        _switchIcon.Source = icon;
+        _switchIcon.Visibility = icon != null ? Visibility.Visible : Visibility.Collapsed;
+        _switchGlyph.Visibility = icon != null ? Visibility.Collapsed : Visibility.Visible;
+        ShowSwitchLabel(target.Title);
+    }
+
+    void ShowSwitchLabel(string text)
+    {
+        _switchLabel.Text = text;
+        _switchLabel.Visibility = Visibility.Visible;
+        HeaderTime.Opacity = 0;
     }
 
     // ---------------------------------------------------------------- AI agent sessions
@@ -1330,6 +1478,13 @@ public partial class IslandWindow : Window, IIslandHost
                 SyncAgentDot();
                 Retarget();
                 break;
+            case "shape":
+                Retarget();
+                break;
+            case "pillVisualizer":
+                ApplyEqualizerLook();
+                SyncPillEqualizer();
+                break;
             case "panelWidth":
                 ExpandedLayer.Width = NotchSettings.PanelWidths[_settings.GetString("panelWidth")];
                 Retarget();
@@ -1368,6 +1523,10 @@ public partial class IslandWindow : Window, IIslandHost
             case "compact":
                 SetMode(Mode.Compact);
                 break;
+            case "island":
+                _forceIsland = true;
+                SetMode(Mode.Compact, force: true);
+                break;
             case "pill":
                 if (_media.Current != null)
                     SyncMediaPill(_media.Current);
@@ -1396,7 +1555,7 @@ public partial class IslandWindow : Window, IIslandHost
                 if (target == "clipboard" && _clipboard.Items.Count == 0)
                     AddClipboardSamples();
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;

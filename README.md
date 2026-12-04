@@ -7,7 +7,7 @@ control centre. Volume, brightness, charging and headphone changes show up as sm
 This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
 It is written from scratch in C# and WPF.
 
-> Version 1.1.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
+> Version 2.0.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
 
 ## Features
 
@@ -66,6 +66,20 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
 - A dark and light mode switch.
 - Lock, sleep, restart and shut down.
 
+**Appearance** (palette icon)
+
+Each choice is shown as a picture to click and is saved at once:
+- Shape: a notch that hangs from the screen's top edge, or an island floating just under it.
+- Progress bar: how the music card shows how far the song has played. Wave, Pixels, Comet, Song shape, Simple or
+  Hearts.
+- Background: the cover's colours behind the music card, or the plain surface.
+- Visualizer: pixels or bars beside the artwork on the media pill.
+
+**App switcher** (beside the control centre's icon)
+- Scroll over it to step through your open apps, front to back. Each one comes to the front as it comes up, with
+  its icon in the button and its title in the header.
+- Click it to go back to the previous app, like a quick Alt+Tab.
+
 **Live pills**
 - The notch shows volume, brightness, charger and headphone changes in place of Windows' own popups.
 
@@ -81,7 +95,7 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
 
 ## Install
 
-1. Download `NotchIsland-v1.1.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
+1. Download `NotchIsland-v2.0.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
 2. Extract it anywhere, for example `%LOCALAPPDATA%\Programs\NotchIsland`.
 3. Run `NotchIsland.exe`. No .NET install is needed.
 
@@ -111,7 +125,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `arrange`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `arrange`, `island`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
