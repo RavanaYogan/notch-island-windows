@@ -39,6 +39,9 @@ public sealed class NotificationService : IDisposable
     readonly HashSet<uint> _unread = new();
     bool _first = true;
     bool _reading;
+    // Toasts dismissed from the notch. Windows takes a moment to drop them (or keeps one it will not let go), so a read
+    // in between must not bring them back or announce them again. An id leaves this set once Windows stops listing it.
+    readonly HashSet<uint> _dismissed = new();
     int _startAttempts;
 
     public NotificationService(Dispatcher ui)
@@ -108,6 +111,8 @@ public sealed class NotificationService : IDisposable
                 var toasts = await listener.GetNotificationsAsync(NotificationKinds.Toast);
                 return toasts.Select(ItemOf).Where(i => i != null).ToList();
             }).WaitAsync(ReadLimit);
+            _dismissed.IntersectWith(items.Select(i => i.Id));
+            items.RemoveAll(i => _dismissed.Contains(i.Id));
             foreach (var item in items)
                 item.AppIcon = ShellIcons.ForApp(item.AppId);
             items.Sort((a, b) => b.Time.CompareTo(a.Time));
@@ -186,36 +191,40 @@ public sealed class NotificationService : IDisposable
 
     public void Dismiss(NotificationItem item)
     {
-        var listener = _listener;
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                listener?.RemoveNotification(item.Id);
-            }
-            catch (Exception e)
-            {
-                Log.Warn($"dismissing a notification failed: {e.Message}");
-            }
-        });
+        Remove(new[] { item.Id });
         Forget(i => i.Id == item.Id);
     }
 
+    // Windows refuses to clear every toast at once for an app outside the Store (the call fails without a message),
+    // so each one is removed by itself.
     public void ClearAll()
     {
+        Remove(Items.Select(i => i.Id).ToList());
+        Forget(_ => true);
+    }
+
+    void Remove(IReadOnlyCollection<uint> ids)
+    {
+        _dismissed.UnionWith(ids);
         var listener = _listener;
+        if (listener == null || ids.Count == 0)
+            return;
         _ = Task.Run(() =>
         {
-            try
+            int failed = 0;
+            foreach (var id in ids)
             {
-                listener?.ClearNotifications();
-            }
-            catch (Exception e)
-            {
-                Log.Warn($"clearing notifications failed: {e.Message}");
+                try
+                {
+                    listener.RemoveNotification(id);
+                }
+                catch (Exception e)
+                {
+                    if (failed++ == 0)
+                        Log.Warn($"removing a notification failed: {e.GetType().Name} 0x{e.HResult:X8} {e.Message}");
+                }
             }
         });
-        Forget(_ => true);
     }
 
     void Forget(Func<NotificationItem, bool> match)
