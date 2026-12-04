@@ -1,13 +1,13 @@
 # Notch Island for Windows
 
-A Dynamic Island–style notch for Windows 11. A small black notch sits at the top centre of the screen and shows the
+A Dynamic Islandâ€“style notch for Windows 11. A small black notch sits at the top centre of the screen and shows the
 time. Move the pointer over it and it opens into a panel with your media, notifications, clipboard history and a
 control centre. Volume, brightness, charging and headphone changes show up as small live pills.
 
 This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
 It is written from scratch in C# and WPF.
 
-> Status: early (0.1.0). It runs every day on the author's machine, but expect rough edges.
+> Version 1.0.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
 
 ## Features
 
@@ -54,6 +54,12 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
 
 - Windows 10 (build 19041 or later) or Windows 11, 64-bit
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build it
+
+## Install
+
+1. Download `NotchIsland-v1.0.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
+2. Extract it anywhere, for example `%LOCALAPPDATA%\Programs\NotchIsland`.
+3. Run `NotchIsland.exe`. No .NET install is needed.
 
 ## Build and run
 
@@ -114,4 +120,4 @@ src/
 
 ## License
 
-[MIT](LICENSE) © RavanaYogan
+[MIT](LICENSE) Â© RavanaYogan
