@@ -67,6 +67,8 @@ public sealed class MediaService : IDisposable
     sealed class Entry
     {
         public GlobalSystemMediaTransportControlsSession Session;
+        // The app behind the session. One app can hold several sessions, such as two browser windows.
+        public string Aumid;
         public MediaTrack Track;
         public string CoverKey;
         // Fingerprint of the picture shown, so a changed picture under the same title is noticed.
@@ -163,15 +165,25 @@ public sealed class MediaService : IDisposable
     {
         if (_manager == null)
             return;
-        var sessions = await Call(() => _manager.GetSessions().Select(s => (Session: s, Id: s.SourceAppUserModelId)).ToList());
+        var sessions = await Call(() => _manager.GetSessions().Select(s => (Session: s, Aumid: s.SourceAppUserModelId)).ToList());
         var ids = new HashSet<string>();
-        foreach (var (session, id) in sessions)
+        foreach (var (session, aumid) in sessions)
         {
-            if (string.IsNullOrEmpty(id) || !ids.Add(id))
+            if (string.IsNullOrEmpty(aumid))
                 continue;
-            if (_entries.TryGetValue(id, out var existing) && existing.Session == session)
+            // A session already known keeps its key. Each session is its own player, so an app playing in two
+            // places (two browser windows, say) shows twice, keyed by the app and then a number.
+            string known = _entries.FirstOrDefault(e => e.Value.Session == session && !ids.Contains(e.Key)).Key;
+            if (known != null)
+            {
+                ids.Add(known);
                 continue;
-            _entries[id] = new Entry { Session = session };
+            }
+            string id = aumid;
+            for (int n = 2; ids.Contains(id) || (_entries.TryGetValue(id, out var other) && sessions.Any(s => s.Session == other.Session)); n++)
+                id = $"{aumid}#{n}";
+            ids.Add(id);
+            _entries[id] = new Entry { Session = session, Aumid = aumid };
             session.MediaPropertiesChanged += (_, _) => Queue(id, properties: true);
             session.PlaybackInfoChanged += (_, _) => Queue(id, properties: false);
             session.TimelinePropertiesChanged += (_, _) => Queue(id, properties: false);
@@ -311,7 +323,7 @@ public sealed class MediaService : IDisposable
                 position = entry.StatePosition;
                 updatedAt = entry.StateSince;
             }
-            var app = AppOf(id);
+            var app = AppOf(entry.Aumid);
             entry.Track = new MediaTrack
             {
                 SessionId = id,
@@ -336,7 +348,9 @@ public sealed class MediaService : IDisposable
                 Looping = state.CanRepeat ? state.Repeat is Windows.Media.MediaPlaybackAutoRepeatMode.Track : entry.NotchLoop,
                 LoopByNotch = !state.CanRepeat && entry.NotchLoop,
             };
-            bool startedPlaying = state.Playing && _chosenId != null && _chosenId != id;
+            // Only a player that starts playing takes over from one picked by hand; one that simply keeps playing
+            // and reports its position must not, or picking a paused player would flip straight back.
+            bool startedPlaying = state.Playing && previous?.IsPlaying != true && _chosenId != null && _chosenId != id;
             if (startedPlaying && _entries.TryGetValue(_chosenId, out var chosen) && chosen.Track?.IsPlaying != true)
                 _chosenId = null;
             await Publish();
@@ -351,9 +365,20 @@ public sealed class MediaService : IDisposable
         }
     }
 
+    // Snapshot renders show made-up players instead of the real ones.
+    volatile bool _sample;
+
+    public void UseSample(IReadOnlyList<MediaTrack> players)
+    {
+        _sample = true;
+        Players = players;
+        Current = players.FirstOrDefault();
+        Changed?.Invoke();
+    }
+
     async Task Publish()
     {
-        if (_disposed)
+        if (_disposed || _sample)
             return;
         var players = _entries.Values
             .Select(e => e.Track)
@@ -387,6 +412,15 @@ public sealed class MediaService : IDisposable
 
     public void Choose(string sessionId) => Post(async () =>
     {
+        if (_sample)
+        {
+            _ = _ui.BeginInvoke(() =>
+            {
+                Current = Players.FirstOrDefault(t => t.SessionId == sessionId) ?? Current;
+                Changed?.Invoke();
+            });
+            return;
+        }
         if (!_entries.ContainsKey(sessionId))
             return;
         _chosenId = sessionId;
@@ -792,7 +826,8 @@ public sealed class MediaService : IDisposable
             Post(async () =>
             {
                 _apps[aumid] = (_apps[aumid].Name, image);
-                await Refresh(aumid, properties: false);
+                foreach (var key in _entries.Where(e => e.Value.Aumid == aumid).Select(e => e.Key).ToList())
+                    await Refresh(key, properties: false);
             });
         }
         catch

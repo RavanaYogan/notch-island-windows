@@ -143,6 +143,9 @@ public partial class IslandWindow : Window, IIslandHost
     Image _switchIcon;
     readonly TextBlock _switchLabel = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed, Margin = new Thickness(10, 0, 0, 0) };
     readonly DispatcherTimer _switchReset = new() { Interval = TimeSpan.FromSeconds(1.6) };
+    // A while after the panel closes, memory left by its pictures (covers, icons, clipboard images) is handed back.
+    // Their pixels live outside the .NET heap, which stays so small that it would rarely be collected on its own.
+    readonly DispatcherTimer _release = new() { Interval = TimeSpan.FromSeconds(5) };
     List<AppWindow> _switchList;
     int _switchIndex;
     double _switchWheel;
@@ -788,6 +791,11 @@ public partial class IslandWindow : Window, IIslandHost
         CatchZone.Visibility = mode == Mode.Slim ? Visibility.Visible : Visibility.Collapsed;
         if (_agents != null && (mode == Mode.Compact || previous == Mode.Compact))
             SyncAgentDot();
+        if (previous == Mode.Expanded)
+        {
+            _release.Stop();
+            _release.Start();
+        }
         SyncViewsActive();
         SyncPanelStyle();
         SyncPillEqualizer();
@@ -1280,6 +1288,12 @@ public partial class IslandWindow : Window, IIslandHost
                 StepApps(direction, fresh: false);
             }
         };
+        _release.Tick += (_, _) =>
+        {
+            _release.Stop();
+            if (_mode != Mode.Expanded)
+                GC.Collect(2, GCCollectionMode.Forced, blocking: false);
+        };
         _switchReset.Tick += (_, _) =>
         {
             _switchReset.Stop();
@@ -1565,6 +1579,13 @@ public partial class IslandWindow : Window, IIslandHost
             default:
                 if (target == "clipboard" && _clipboard.Items.Count == 0)
                     AddClipboardSamples();
+                if (target == "players")
+                    _media.UseSample(new[]
+                    {
+                        new MediaTrack { SessionId = "browser", AppName = "Brave", Title = "Lo-fi beats to study to", Artist = "Night Radio", IsPlaying = true, Duration = TimeSpan.FromMinutes(62), Position = TimeSpan.FromMinutes(14), CanSeek = true },
+                        new MediaTrack { SessionId = "music", AppName = "Spotify", Title = "Midnight City", Artist = "M83", IsPlaying = true, Duration = TimeSpan.FromSeconds(243), Position = TimeSpan.FromSeconds(81), CanSeek = true, CanNext = true, CanPrevious = true },
+                        new MediaTrack { SessionId = "browser#2", AppName = "Brave", Title = "How rockets land", Artist = "Science Channel", Duration = TimeSpan.FromMinutes(12) },
+                    });
                 SetMode(Mode.Expanded);
                 var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
