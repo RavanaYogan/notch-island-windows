@@ -360,7 +360,12 @@ public partial class IslandWindow : Window, IIslandHost
         // The notch's level pills replace the machine's own volume and brightness popups while it is on screen.
         _systemOsd = new SystemOsd(_audio);
         _systemOsd.QuickSettingsRequested += () => Dispatcher.BeginInvoke(ToggleControlCentre);
-        IsVisibleChanged += (_, _) => SyncSystemOsd();
+        IsVisibleChanged += (_, _) =>
+        {
+            SyncSystemOsd();
+            if (_agents != null)
+                SyncAgentDot();
+        };
         SyncSystemOsd();
 
         _screen = new ScreenWatcher(_hwnd);
@@ -781,6 +786,8 @@ public partial class IslandWindow : Window, IIslandHost
                 OnScreenChanged();
         }
         CatchZone.Visibility = mode == Mode.Slim ? Visibility.Visible : Visibility.Collapsed;
+        if (_agents != null && (mode == Mode.Compact || previous == Mode.Compact))
+            SyncAgentDot();
         SyncViewsActive();
         SyncPanelStyle();
         SyncPillEqualizer();
@@ -1165,13 +1172,16 @@ public partial class IslandWindow : Window, IIslandHost
         FitMediaPill();
     }
 
+    ImageSource _pillCover;
+
     // The pill shows the blurred cover; without a cover it glows in a flat colour from the player.
     void SetPillBackdrop(MediaTrack track)
     {
         var cover = track?.Cover;
-        if (PillBackdropImage.Source != cover)
+        if (_pillCover != cover)
         {
-            PillBackdropImage.Source = cover;
+            _pillCover = cover;
+            PillBackdropImage.Source = CoverBlur.Of(cover, 34, 480);
             PillBackdropImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(500)));
         }
         var c = track?.Glow ?? Color.FromRgb(0x3a, 0x3a, 0x3c);
@@ -1329,8 +1339,9 @@ public partial class IslandWindow : Window, IIslandHost
     {
         var summary = _agents.Summary;
         _agentDot.Visibility = summary == null ? Visibility.Collapsed : Visibility.Visible;
+        // It only pulses while the closed notch shows it, not behind the open panel, a pill or an alert.
         if (summary is AgentState state)
-            AgentDot.Paint(_agentDot, state);
+            AgentDot.Paint(_agentDot, state, pulse: _mode == Mode.Compact && IsVisible);
         else
             _agentDot.BeginAnimation(OpacityProperty, null);
         // Centred in the window like the pill, then moved to the pill's left end.
