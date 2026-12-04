@@ -15,6 +15,17 @@ It is written from scratch in C# and WPF.
 - Shows the time in the middle of the notch.
 - Hides itself while a full-screen app or video is open.
 
+**Home**
+- The notch opens here on hover: a large clock and the date, your AI agent sessions and AI usage (when set up),
+  CPU and memory bars with the network speed, and your two latest notifications.
+
+**AI agent sessions** (optional, off by default)
+- Each running session gets a dot: blue and pulsing while it works, orange when it needs you, green when idle.
+- The closed notch shows a dot when any session is working or waiting for you.
+- A session that starts waiting for you, or finishes its work, pops a short alert.
+- Set `agentSessions` in the settings to the folder where your AI coding agent keeps one small JSON state file per
+  running session (`pid`, `status`, `name`, `cwd`). The files are only read on this PC; nothing is sent anywhere.
+
 **Media**
 - Shows the current track from any app that reports to Windows' media controls: cover art, title, artist and a seek bar.
 - Play/pause, previous, next and loop buttons.
@@ -24,10 +35,14 @@ It is written from scratch in C# and WPF.
 **Notifications**
 - Lists Windows notifications with each app's icon.
 - A new notification pops the notch open for five seconds, showing the app icon, title and text.
+- Swipe a notification right to open it, or left to dismiss it (mouse, touch or a two-finger touchpad swipe).
 - Dismiss one, or clear all.
 
 **Clipboard**
-- Keeps your last 40 copied items (text, images and files) in memory, so you can copy them again.
+- Keeps your last 40 copied items (text, links, images, files and snippets of code or commands) in memory, so you
+  can copy them again.
+- Each item is a small card in a scrolling row, with a coloured header showing its type and when you copied it.
+- Filters: All, Text, Links, Images, Files and Snippets.
 
 **Web**
 - Tiles for YT Music, YouTube and Spotify open each site in Brave as its own app window, already signed in. Without
@@ -39,22 +54,24 @@ It is written from scratch in C# and WPF.
 
 Win+A opens this instead of Windows' quick settings. You can turn that off in the settings.
 - Tiles: Wi-Fi, Bluetooth, night light, studio effects, accessibility, energy saver, live captions, nearby sharing,
-  cast, project, airplane mode, mobile hotspot and dark mode.
+  cast, project, airplane mode and mobile hotspot.
+- The pencil button lets you drag the tiles into your own order. Reset puts them back.
 - Right-click a tile, or click its arrow, to open a list:
   - Wi-Fi networks
   - paired Bluetooth devices (headphones and speakers connect from there)
   - sound outputs
   - display modes
   - accessibility tools
-- Brightness and volume sliders, a sound output picker and the battery level.
+- Thin upright brightness and volume bars beside the tiles, a sound output picker and the battery level.
+- A dark and light mode switch.
 - Lock, sleep, restart and shut down.
 
 **Live pills**
 - The notch shows volume, brightness, charger and headphone changes in place of Windows' own popups.
 
 **AI usage** (optional, off by default)
-- Shows how much of an AI subscription's session and weekly limits you have used, with a bar for each and when it
-  resets. The bar turns orange from 80% and red from 95%.
+- Shows how much of an AI subscription's session and weekly limits you have used, with a bar for each and the date
+  and time it resets under it (for example `05 Dec, 2:30 PM`). The bar turns orange from 80% and red from 95%.
 - Only appears once you set a usage address in the settings.
 
 ## Requirements
@@ -94,7 +111,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `arrange`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
@@ -119,7 +136,7 @@ exception is the AI usage tab: it is off by default and only connects to an HTTP
 src/
   App.xaml(.cs)      startup, single instance, snapshot mode
   Island/            the notch window, its motion and its modes
-  Views/             media, notifications, clipboard, web, control centre, usage
+  Views/             home, media, notifications, clipboard, web, control centre, usage
   Services/          media, audio, brightness, power, Wi-Fi, Bluetooth, notifications, clipboard, system popups
   Interop/           Win32 and Core Audio bindings (Wi-Fi profiles, sound outputs, Bluetooth audio)
   Core/              settings, springs, icons, logging

@@ -10,7 +10,8 @@ using NotchIsland.Services;
 namespace NotchIsland.Views;
 
 // The notification centre in the open notch: newest first, each row with the sending app's icon, name and time,
-// the title and up to two lines of text. Click a row to open the app; the x dismisses it.
+// the title and up to two lines of text. Click a row, or swipe it right, to open the app; the x or a swipe to the
+// left dismisses it.
 public sealed class NotificationsView : Grid, IPanelView
 {
     const double ListHeight = 300;
@@ -146,14 +147,15 @@ public sealed class NotificationsView : Grid, IPanelView
         content.Children.Add(texts);
 
         var row = new Button { Style = Style("CardButton"), Content = content, Padding = new Thickness(12, 10, 10, 10), ToolTip = $"Open {item.AppName}" };
-        row.Click += (_, _) =>
+        void Open()
         {
             _feed.Open(item);
             _host.Collapse();
-        };
+        }
+        row.Click += (_, _) => Open();
         row.MouseEnter += (_, _) => dismiss.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
         row.MouseLeave += (_, _) => dismiss.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
-        return row;
+        return Swipe.Wrap(row, Open, () => _feed.Dismiss(item));
     }
 
     public static string Ago(DateTime time)

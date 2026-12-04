@@ -10,10 +10,11 @@ using NotchIsland.Services;
 namespace NotchIsland.Views;
 
 // AI plan usage, laid out like notch-island's AI USAGE section: a row per limit (session, week) with a slim bar
-// filled to how much is used, the percentage and when it resets. The bar turns orange from 80% and red from 95%.
+// filled to how much is used and the percentage, with the date and time it resets under the bar. The bar turns
+// orange from 80% and red from 95%.
 public sealed class UsageView : Grid, IPanelView
 {
-    const double BarWidth = 170;
+    const double BarWidth = 260;
     const double WarningPercent = 80;
     const double CriticalPercent = 95;
     static readonly Brush WarningBrush = Icons.BrushOf("#ff9f0a");
@@ -123,18 +124,23 @@ public sealed class UsageView : Grid, IPanelView
         var value = new TextBlock { Text = $"{Math.Round(percent)}%", FontSize = 12.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
         System.Windows.Documents.Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
         value.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
-        var resets = new TextBlock { Text = ResetText(limit.ResetsAt), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        string resetText = ResetText(limit.ResetsAt, _settings.GetBool("clock24h"));
+        var resets = new TextBlock { Text = resetText, FontSize = 11, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         resets.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+        if (resetText.Length == 0)
+            resets.Visibility = Visibility.Collapsed;
 
-        var row = new Grid { Margin = new Thickness(2, 0, 0, 9) };
+        var row = new Grid { Margin = new Thickness(2, 0, 0, 10) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetColumn(track, 1);
         Grid.SetColumn(value, 2);
-        Grid.SetColumn(resets, 3);
-        resets.Margin = new Thickness(12, 0, 0, 0);
+        Grid.SetColumn(resets, 1);
+        Grid.SetColumnSpan(resets, 2);
+        Grid.SetRow(resets, 1);
         row.Children.Add(name);
         row.Children.Add(track);
         row.Children.Add(value);
@@ -146,15 +152,12 @@ public sealed class UsageView : Grid, IPanelView
     static double CurrentPercent(UsageLimit limit) =>
         limit.ResetsAt is DateTime at && at <= DateTime.Now ? 0 : limit.Percent;
 
-    // "resets 3:00 PM" today, "resets Fri 3:00 PM" on another day, in the notch's clock format.
-    string ResetText(DateTime? resetsAt)
+    // When a limit resets, as its date and time in the notch's clock format: "05 Dec, 2:30 PM" or "05 Dec, 14:30".
+    // Nothing once that time has passed.
+    public static string ResetText(DateTime? resetsAt, bool clock24h)
     {
-        if (resetsAt is not DateTime at)
+        if (resetsAt is not DateTime at || at <= DateTime.Now)
             return "";
-        var now = DateTime.Now;
-        if (at <= now)
-            return "reset";
-        string time = at.ToString(_settings.GetBool("clock24h") ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
-        return at.Date == now.Date ? $"resets {time}" : $"resets {at.ToString("ddd", CultureInfo.InvariantCulture)} {time}";
+        return at.ToString("dd MMM", CultureInfo.InvariantCulture) + ", " + at.ToString(clock24h ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
     }
 }
