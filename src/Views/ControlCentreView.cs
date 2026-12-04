@@ -15,9 +15,10 @@ using NotchIsland.Services;
 namespace NotchIsland.Views;
 
 // The control centre, in place of Windows' quick settings: pages of tiles (Wi-Fi, Bluetooth, night light, studio
-// effects, accessibility, energy saver, live captions, nearby sharing, cast, project, airplane mode, mobile hotspot
-// and dark mode) with thin upright brightness and volume bars beside them, the battery, the sound output picker,
-// and lock, sleep, restart, shut down and settings. A tile's arrow, or a right-click on it, drops down its list.
+// effects, accessibility, energy saver, live captions, nearby sharing, cast, project, airplane mode and mobile
+// hotspot) with thin upright brightness and volume bars beside them, the battery, a dark and light mode switch, the
+// sound output picker, and edit, lock, sleep, restart, shut down and settings. A tile's arrow, or a right-click on it,
+// drops down its list. Edit shows every tile at once to drag into the order wanted, which is kept in the settings.
 public sealed class ControlCentreView : Grid, IPanelView
 {
     const int TilesPerPage = 6;
@@ -31,12 +32,22 @@ public sealed class ControlCentreView : Grid, IPanelView
 
     readonly QuickListCard _list;
     readonly Tile _wifi, _bluetooth, _nightLight, _studio, _accessibility, _energySaver,
-        _captions, _sharing, _cast, _project, _airplane, _hotspot, _dark;
+        _captions, _sharing, _cast, _project, _airplane, _hotspot;
+    readonly List<(string Id, Tile Tile)> _allTiles;
+    readonly ThemeSwitch _theme = new();
     readonly List<UniformGrid> _pages = new();
     readonly Grid _pageHost = new() { ClipToBounds = true };
     readonly StackPanel _dots = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     int _page;
     DateTime _lastWheel;
+
+    // Arranging the tiles: all of them in one grid, dragged into place.
+    readonly DockPanel _tileArea;
+    readonly UniformGrid _editGrid = new() { Columns = 2, Margin = new Thickness(-4) };
+    readonly FrameworkElement _editPanel;
+    readonly Button _editButton;
+    bool _editing;
+    Tile _dragged;
 
     readonly TextBlock _volumeGlyph = Icons.Glyph(Icons.VolumeHigh, 14);
     readonly LevelBar _volume, _brightnessBar;
@@ -130,35 +141,22 @@ public sealed class ControlCentreView : Grid, IPanelView
             await ReadHotspot();
         };
 
-        _dark = new Tile(Icons.Moon, "Dark mode");
-        _dark.Clicked += () => _controls.SetDarkMode(!_controls.DarkMode);
-
-        var tiles = new[] { _wifi, _bluetooth, _nightLight, _studio, _accessibility, _energySaver, _captions, _sharing, _cast, _project, _airplane, _hotspot, _dark };
-        for (int start = 0; start < tiles.Length; start += TilesPerPage)
+        _allTiles = new()
         {
-            var page = new UniformGrid { Columns = 2, Rows = 3, VerticalAlignment = VerticalAlignment.Top, RenderTransform = new TranslateTransform() };
-            for (int i = start; i < Math.Min(start + TilesPerPage, tiles.Length); i++)
-            {
-                int n = i - start;
-                tiles[i].Margin = new Thickness(n % 2 == 0 ? 0 : 4, n < 2 ? 0 : 4, n % 2 == 1 ? 0 : 4, n >= 4 ? 0 : 4);
-                page.Children.Add(tiles[i]);
-            }
-            // A short last page keeps the full height, so the panel does not jump while paging.
-            for (int i = page.Children.Count; i < TilesPerPage; i++)
-                page.Children.Add(new Border { Height = Tile.TileHeight, Margin = new Thickness(4) });
-            page.Visibility = _pages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            _pages.Add(page);
-            _pageHost.Children.Add(page);
-            int index = _pages.Count - 1;
-            var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 3, 0, 3), Cursor = Cursors.Hand };
-            dot.MouseLeftButtonUp += (_, e) =>
-            {
-                e.Handled = true;
-                ShowPage(index);
-            };
-            var dotHit = new Border { Background = Brushes.Transparent, Padding = new Thickness(3, 0, 3, 0), Child = dot, ToolTip = $"Page {index + 1}" };
-            _dots.Children.Add(dotHit);
-        }
+            ("wifi", _wifi), ("bluetooth", _bluetooth), ("nightLight", _nightLight), ("studio", _studio),
+            ("accessibility", _accessibility), ("energySaver", _energySaver), ("captions", _captions), ("sharing", _sharing),
+            ("cast", _cast), ("project", _project), ("airplane", _airplane), ("hotspot", _hotspot),
+        };
+        BuildPages();
+
+        // Dark or light: switches Windows' apps and taskbar, and the notch's panel along with them.
+        _theme.Toggled += dark =>
+        {
+            _controls.SetDarkMode(dark);
+            if (_host.Settings.GetString("panelStyle") != "system")
+                _host.Settings.Set("panelStyle", dark ? "dark" : "light");
+            _theme.Set(dark, animate: true);
+        };
         // ---------------------------------------------------------------- Levels
         // Thin upright bars at the right of the tiles, as tall as a page of them, so they take no room from the tiles.
         _brightnessBar = new LevelBar(Icons.Glyph(Icons.Brightness, 13), "Brightness", vertical: true) { Margin = new Thickness(10, 0, 0, 0) };
@@ -174,11 +172,13 @@ public sealed class ControlCentreView : Grid, IPanelView
         var levels = new StackPanel { Orientation = Orientation.Horizontal, Children = { _brightnessBar, _volume } };
 
         var tileArea = new DockPanel { LastChildFill = true, Background = Brushes.Transparent };
+        _tileArea = tileArea;
         DockPanel.SetDock(levels, Dock.Right);
         DockPanel.SetDock(_dots, Dock.Right);
         tileArea.Children.Add(levels);
         tileArea.Children.Add(_dots);
         tileArea.Children.Add(_pageHost);
+        _editPanel = EditPanel();
         // The wheel pages through the tiles, one page per notch of the wheel; over a level bar it moves the level.
         tileArea.PreviewMouseWheel += (_, e) =>
         {
@@ -190,8 +190,6 @@ public sealed class ControlCentreView : Grid, IPanelView
             _lastWheel = DateTime.UtcNow;
             ShowPage(_page + (e.Delta < 0 ? 1 : -1));
         };
-        SyncDots();
-
         var outputs = new Button
         {
             Style = Style("IconButton"),
@@ -204,9 +202,19 @@ public sealed class ControlCentreView : Grid, IPanelView
 
         // ---------------------------------------------------------------- Battery, power and settings
         var battery = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        _batteryGlyph.Margin = new Thickness(0, 0, 8, 0);
+        _batteryGlyph.Margin = new Thickness(0, 0, 6, 0);
         battery.Children.Add(_batteryGlyph);
         battery.Children.Add(_battery);
+        _theme.Margin = new Thickness(12, 0, 0, 0);
+        _theme.VerticalAlignment = VerticalAlignment.Center;
+        battery.Children.Add(_theme);
+        _editButton = PowerButton(Icons.Edit, "Arrange tiles", () =>
+        {
+            if (_editing)
+                EndEdit();
+            else
+                BeginEdit();
+        });
         var lockButton = PowerButton(Icons.Lock, "Lock", () => { _host.Collapse(); ControlCentreService.Lock(); });
         var sleep = PowerButton(Icons.Sleep, "Sleep", () => { _host.Collapse(); ControlCentreService.Sleep(); });
         _restart = PowerButton(Icons.Restart, "Restart", null);
@@ -216,9 +224,9 @@ public sealed class ControlCentreView : Grid, IPanelView
         _shutDown.Click += (_, _) => Armed(_shutDown, ControlCentreService.ShutDown);
         _disarm.Tick += (_, _) => Disarm();
         var powerRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in new[] { outputs, lockButton, sleep, _restart, _shutDown, settings })
+        foreach (var button in new[] { _editButton, outputs, lockButton, sleep, _restart, _shutDown, settings })
         {
-            button.Margin = new Thickness(8, 0, 0, 0);
+            button.Margin = new Thickness(6, 0, 0, 0);
             powerRow.Children.Add(button);
         }
         var bottom = new DockPanel { LastChildFill = false };
@@ -231,6 +239,7 @@ public sealed class ControlCentreView : Grid, IPanelView
 
         var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
         stack.Children.Add(tileArea);
+        stack.Children.Add(_editPanel);
         stack.Children.Add(_list);
         stack.Children.Add(bottomCard);
         Children.Add(stack);
@@ -250,6 +259,9 @@ public sealed class ControlCentreView : Grid, IPanelView
 
     public void OpenList(QuickListCard.ListKind kind) => _list.Open(kind);
 
+    // Shows every tile ready to be dragged into place (also used by the arrange snapshot).
+    public void Arrange() => BeginEdit();
+
     public void SetActive(bool onScreen)
     {
         _active = onScreen;
@@ -266,6 +278,7 @@ public sealed class ControlCentreView : Grid, IPanelView
             _refresh.Stop();
             Disarm();
             _list.Close();
+            EndEdit();
         }
     }
 
@@ -323,6 +336,180 @@ public sealed class ControlCentreView : Grid, IPanelView
     }
 
     // ---------------------------------------------------------------- Pages
+
+    // The tiles in the saved order; tiles the saved order does not name (new ones) follow in their usual place.
+    List<Tile> OrderedTiles()
+    {
+        var saved = _host.Settings.GetString("controlOrder").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var result = saved.Select(id => _allTiles.FirstOrDefault(t => t.Id == id).Tile).Where(t => t != null).Distinct().ToList();
+        result.AddRange(_allTiles.Select(t => t.Tile).Where(t => !result.Contains(t)));
+        return result;
+    }
+
+    // Pages of six tiles with a dot each beside them; the first page shows.
+    void BuildPages()
+    {
+        foreach (var old in _pages)
+            old.Children.Clear();
+        _pages.Clear();
+        _pageHost.Children.Clear();
+        _dots.Children.Clear();
+        var tiles = OrderedTiles();
+        for (int start = 0; start < tiles.Count; start += TilesPerPage)
+        {
+            var page = new UniformGrid { Columns = 2, Rows = 3, VerticalAlignment = VerticalAlignment.Top, RenderTransform = new TranslateTransform() };
+            for (int i = start; i < Math.Min(start + TilesPerPage, tiles.Count); i++)
+            {
+                int n = i - start;
+                tiles[i].Margin = new Thickness(n % 2 == 0 ? 0 : 4, n < 2 ? 0 : 4, n % 2 == 1 ? 0 : 4, n >= 4 ? 0 : 4);
+                page.Children.Add(tiles[i]);
+            }
+            // A short last page keeps the full height, so the panel does not jump while paging.
+            for (int i = page.Children.Count; i < TilesPerPage; i++)
+                page.Children.Add(new Border { Height = Tile.TileHeight, Margin = new Thickness(4) });
+            page.Visibility = _pages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            _pages.Add(page);
+            _pageHost.Children.Add(page);
+            int index = _pages.Count - 1;
+            var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 3, 0, 3), Cursor = Cursors.Hand };
+            dot.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                ShowPage(index);
+            };
+            var dotHit = new Border { Background = Brushes.Transparent, Padding = new Thickness(3, 0, 3, 0), Child = dot, ToolTip = $"Page {index + 1}" };
+            _dots.Children.Add(dotHit);
+        }
+        _page = 0;
+        SyncDots();
+    }
+
+    // ---------------------------------------------------------------- Arranging the tiles
+
+    FrameworkElement EditPanel()
+    {
+        var hint = new TextBlock { Text = "Drag the tiles into the order you want", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+        var reset = new Button { Style = Style("TextButton"), Content = "Reset", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        reset.Click += (_, _) =>
+        {
+            _editGrid.Children.Clear();
+            foreach (var (_, tile) in _allTiles)
+                _editGrid.Children.Add(tile);
+        };
+        var done = new Button { Style = Style("AccentButton"), Content = "Done", VerticalAlignment = VerticalAlignment.Center };
+        done.Click += (_, _) => EndEdit();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { reset, done } };
+        var bar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 10) };
+        DockPanel.SetDock(buttons, Dock.Right);
+        bar.Children.Add(hint);
+        bar.Children.Add(buttons);
+
+        _editGrid.Background = Brushes.Transparent;
+        _editGrid.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            var tile = TileAt(e.OriginalSource as DependencyObject);
+            if (tile == null)
+                return;
+            e.Handled = true;
+            _dragged = tile;
+            tile.Lift(true);
+            Panel.SetZIndex(tile, 1);
+            _editGrid.CaptureMouse();
+        };
+        _editGrid.PreviewMouseMove += (_, e) =>
+        {
+            if (_dragged == null)
+                return;
+            // The dragged tile takes the place under the pointer and the others close up around it.
+            var at = e.GetPosition(_editGrid);
+            int rows = Math.Max(1, _editGrid.Rows);
+            int column = Math.Clamp((int)(at.X / Math.Max(1, _editGrid.ActualWidth / 2)), 0, 1);
+            int row = Math.Clamp((int)(at.Y / Math.Max(1, _editGrid.ActualHeight / rows)), 0, rows - 1);
+            int target = Math.Min(row * 2 + column, _editGrid.Children.Count - 1);
+            int current = _editGrid.Children.IndexOf(_dragged);
+            if (current >= 0 && target != current)
+            {
+                _editGrid.Children.RemoveAt(current);
+                _editGrid.Children.Insert(target, _dragged);
+            }
+        };
+        _editGrid.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (_dragged == null)
+                return;
+            e.Handled = true;
+            PutDown();
+            _editGrid.ReleaseMouseCapture();
+        };
+        _editGrid.LostMouseCapture += (_, _) => PutDown();
+
+        return new StackPanel { Visibility = Visibility.Collapsed, Children = { bar, _editGrid } };
+    }
+
+    void PutDown()
+    {
+        if (_dragged == null)
+            return;
+        _dragged.Lift(false);
+        Panel.SetZIndex(_dragged, 0);
+        _dragged = null;
+    }
+
+    Tile TileAt(DependencyObject element)
+    {
+        while (element != null && element != _editGrid)
+        {
+            if (element is Tile tile)
+                return tile;
+            element = element is Visual ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
+        }
+        return null;
+    }
+
+    void BeginEdit()
+    {
+        if (_editing)
+            return;
+        _editing = true;
+        _list.Close();
+        var tiles = OrderedTiles();
+        foreach (var page in _pages)
+            page.Children.Clear();
+        _editGrid.Children.Clear();
+        foreach (var tile in tiles)
+        {
+            tile.Margin = new Thickness(4);
+            tile.Editing = true;
+            _editGrid.Children.Add(tile);
+        }
+        _editGrid.Rows = (tiles.Count + 1) / 2;
+        _tileArea.Visibility = Visibility.Collapsed;
+        _editPanel.Visibility = Visibility.Visible;
+        _editButton.Tag = "today";
+        _editButton.ToolTip = "Done arranging";
+    }
+
+    void EndEdit()
+    {
+        if (!_editing)
+            return;
+        _editing = false;
+        PutDown();
+        var order = _editGrid.Children.OfType<Tile>().ToList();
+        _editGrid.Children.Clear();
+        foreach (var tile in order)
+            tile.Editing = false;
+        var ids = order.Select(tile => _allTiles.First(t => t.Tile == tile).Id).ToList();
+        bool isDefault = ids.SequenceEqual(_allTiles.Select(t => t.Id));
+        _host.Settings.Set("controlOrder", isDefault ? "" : string.Join(",", ids));
+        BuildPages();
+        _tileArea.Visibility = Visibility.Visible;
+        _editPanel.Visibility = Visibility.Collapsed;
+        _editButton.Tag = null;
+        _editButton.ToolTip = "Arrange tiles";
+        SyncSwitches();
+    }
 
     void ShowPage(int index)
     {
@@ -387,7 +574,7 @@ public sealed class ControlCentreView : Grid, IPanelView
         _project.Set(false, "Second screen", true);
         _airplane.Set(_controls.AirplaneOn, _controls.AirplaneOn ? "On" : "Off", _controls.HasRadios);
         _hotspot.Set(_hotspotOn == true, _hotspotBusy ? "Switching…" : _hotspotOn == null ? "Unavailable" : _hotspotOn.Value ? "On" : "Off", true);
-        _dark.Set(_controls.DarkMode, _controls.DarkMode ? "On" : "Off", true);
+        _theme.Set(_controls.DarkMode, animate: false);
     }
 
     void SyncLevels()
@@ -413,7 +600,8 @@ public sealed class ControlCentreView : Grid, IPanelView
             return;
         }
         int percent = (int)Math.Round(_power.Level * 100);
-        _battery.Text = _power.IsPluggedIn ? $"{percent}%  ·  Charging" : $"{percent}%";
+        _battery.Text = $"{percent}%";
+        _battery.ToolTip = _power.IsPluggedIn ? "Charging" : null;
         _batteryGlyph.Text = _power.IsPluggedIn ? Icons.BatteryCharging : Icons.Battery;
         _batteryGlyph.Foreground = _power.IsPluggedIn ? StateColors.Idle : percent <= 20 ? StateColors.Critical : null;
         if (_batteryGlyph.Foreground == null)
@@ -473,6 +661,81 @@ public sealed class ControlCentreView : Grid, IPanelView
     }
 
     // ---------------------------------------------------------------- Pieces
+
+    // Dark or light mode as a switch: a sun at one end, a moon at the other, and a round knob that slides to the one
+    // in use, showing it.
+    sealed class ThemeSwitch : Border
+    {
+        const double SwitchWidth = 46;
+        const double SwitchHeight = 24;
+        const double Knob = 18;
+        static readonly Brush SunBrush = Icons.BrushOf("#ff9f0a");
+        static readonly Brush MoonBrush = Icons.BrushOf("#5e5ce6");
+        readonly TextBlock _knobGlyph = Icons.Glyph(Icons.Brightness, 10);
+        readonly TranslateTransform _slide = new();
+        bool? _dark;
+
+        public ThemeSwitch()
+        {
+            Width = SwitchWidth;
+            Height = SwitchHeight;
+            CornerRadius = new CornerRadius(SwitchHeight / 2);
+            Cursor = Cursors.Hand;
+            SetResourceReference(BackgroundProperty, "Fill2");
+            var sun = Icons.Glyph(Icons.Brightness, 9);
+            sun.HorizontalAlignment = HorizontalAlignment.Left;
+            sun.VerticalAlignment = VerticalAlignment.Center;
+            sun.Margin = new Thickness(7, 0, 0, 0);
+            sun.SetResourceReference(TextBlock.ForegroundProperty, "Fg3");
+            var moon = Icons.Glyph(Icons.Moon, 9);
+            moon.HorizontalAlignment = HorizontalAlignment.Right;
+            moon.VerticalAlignment = VerticalAlignment.Center;
+            moon.Margin = new Thickness(0, 0, 7, 0);
+            moon.SetResourceReference(TextBlock.ForegroundProperty, "Fg3");
+            _knobGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            _knobGlyph.VerticalAlignment = VerticalAlignment.Center;
+            var knob = new Border
+            {
+                Width = Knob,
+                Height = Knob,
+                CornerRadius = new CornerRadius(Knob / 2),
+                Background = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(3, 0, 0, 0),
+                RenderTransform = _slide,
+                Child = _knobGlyph,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.3 },
+            };
+            Child = new Grid { Children = { sun, moon, knob } };
+            MouseLeftButtonDown += (_, e) => e.Handled = true;
+            MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                Toggled?.Invoke(!(_dark ?? true));
+            };
+        }
+
+        public event Action<bool> Toggled;
+
+        public void Set(bool dark, bool animate)
+        {
+            if (_dark == dark)
+                return;
+            _dark = dark;
+            double x = dark ? SwitchWidth - Knob - 6 : 0;
+            if (animate)
+                _slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(x, TimeSpan.FromMilliseconds(240)) { EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.3 } });
+            else
+            {
+                _slide.BeginAnimation(TranslateTransform.XProperty, null);
+                _slide.X = x;
+            }
+            _knobGlyph.Text = dark ? Icons.Moon : Icons.Brightness;
+            _knobGlyph.Foreground = dark ? MoonBrush : SunBrush;
+            ToolTip = dark ? "Dark mode (click for light)" : "Light mode (click for dark)";
+        }
+    }
 
     // A slim level bar in the style of Samsung's quick panel: a rounded track that fills in the accent colour, its icon
     // at the start. Lying down it fills from the left and shows the level at the end; standing up (thin, beside the
@@ -624,7 +887,7 @@ public sealed class ControlCentreView : Grid, IPanelView
         readonly TextBlock _state;
         readonly Border _arrow;
         readonly ScaleTransform _press = new(1, 1);
-        bool _on, _hover;
+        bool _on, _hover, _enabled = true, _editing;
 
         public Tile(string glyph, string name, bool hasList = false)
         {
@@ -683,20 +946,23 @@ public sealed class ControlCentreView : Grid, IPanelView
             };
             MouseLeftButtonDown += (_, e) =>
             {
-                Press(true);
                 e.Handled = true;
+                if (!_editing)
+                    Press(true);
             };
             MouseLeftButtonUp += (_, e) =>
             {
-                Press(false);
                 e.Handled = true;
-                if (IsEnabled)
+                if (_editing)
+                    return;
+                Press(false);
+                if (_enabled)
                     Clicked?.Invoke();
             };
             MouseRightButtonUp += (_, e) =>
             {
                 e.Handled = true;
-                if (hasList)
+                if (hasList && !_editing)
                     ListRequested?.Invoke();
             };
             Paint();
@@ -704,6 +970,40 @@ public sealed class ControlCentreView : Grid, IPanelView
 
         public event Action Clicked;
         public event Action ListRequested;
+
+        // While the tiles are being arranged a tile only moves: it does nothing when clicked, hides its arrow and
+        // wears an outline. Unavailable tiles can be moved too.
+        public bool Editing
+        {
+            get => _editing;
+            set
+            {
+                _editing = value;
+                IsEnabled = _enabled || value;
+                Cursor = value ? Cursors.SizeAll : Cursors.Hand;
+                if (_arrow != null)
+                    _arrow.Visibility = value ? Visibility.Hidden : Visibility.Visible;
+                BorderThickness = new Thickness(value ? 1 : 0);
+                SetResourceReference(BorderBrushProperty, "Separator");
+                Paint();
+            }
+        }
+
+        // Picked up while arranging: a little larger and see-through.
+        public void Lift(bool up)
+        {
+            Press(false);
+            var to = new DoubleAnimation(up ? 1.05 : 1, TimeSpan.FromMilliseconds(160));
+            _press.BeginAnimation(ScaleTransform.ScaleXProperty, to);
+            _press.BeginAnimation(ScaleTransform.ScaleYProperty, to);
+            BeginAnimation(OpacityProperty, up ? new DoubleAnimation(0.8, TimeSpan.FromMilliseconds(120)) : null);
+            if (up)
+                SetResourceReference(BorderBrushProperty, "Accent");
+            else
+                SetResourceReference(BorderBrushProperty, "Separator");
+            if (!up)
+                Paint();
+        }
 
         void Press(bool down)
         {
@@ -719,7 +1019,8 @@ public sealed class ControlCentreView : Grid, IPanelView
         {
             _on = on;
             _state.Text = state;
-            IsEnabled = enabled;
+            _enabled = enabled;
+            IsEnabled = enabled || _editing;
             Paint();
         }
 
@@ -733,7 +1034,7 @@ public sealed class ControlCentreView : Grid, IPanelView
                 _glyph.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
             _name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
             _state.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-            Opacity = IsEnabled ? 1 : 0.5;
+            Opacity = _enabled ? 1 : 0.5;
         }
     }
 }

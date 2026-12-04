@@ -130,6 +130,18 @@ public partial class IslandWindow : Window, IIslandHost
     readonly ClipboardService _clipboard;
     readonly WebSites _webSites;
     readonly NotificationService _notifications;
+    readonly AgentSessions _agents;
+    // The closed notch's AI agent dot at the pill's left: orange when a session needs you, blue and pulsing while one
+    // works, hidden otherwise.
+    readonly System.Windows.Shapes.Ellipse _agentDot = new()
+    {
+        Width = 8,
+        Height = 8,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+        IsHitTestVisible = false,
+    };
     readonly System.Windows.Shapes.Ellipse _unreadDot = new()
     {
         Width = 8,
@@ -159,6 +171,8 @@ public partial class IslandWindow : Window, IIslandHost
         _webSites = new WebSites(settings.ConfigDirectory);
         _controls = new ControlCentreService(Dispatcher);
         _bluetooth = new BluetoothAudioService(Dispatcher);
+        _agents = new AgentSessions(Dispatcher, settings);
+        CompactLayer.Children.Add(_agentDot);
         Surface.Fill = _surfaceBrush;
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
         ExpandedLayer.Width = NotchSettings.PanelWidths[settings.GetString("panelWidth")];
@@ -336,6 +350,8 @@ public partial class IslandWindow : Window, IIslandHost
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(Place);
     }
 
+    const int WM_MOUSEHWHEEL = 0x020E;
+
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == Native.WM_MOUSEACTIVATE && (Native.GetWindowLong(_hwnd, Native.GWL_EXSTYLE) & Native.WS_EX_NOACTIVATE) != 0)
@@ -345,6 +361,12 @@ public partial class IslandWindow : Window, IIslandHost
         }
         if (msg == Native.WM_CLIPBOARDUPDATE)
             _clipboard.OnClipboardUpdate();
+        // A sideways two-finger scroll on a touchpad swipes the notification under the pointer.
+        if (msg == WM_MOUSEHWHEEL && Swipe.HorizontalWheel((short)((wParam.ToInt64() >> 16) & 0xffff)))
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (msg == Native.WM_DPICHANGED || msg == Native.WM_DISPLAYCHANGE)
             Dispatcher.BeginInvoke(Place);
         return IntPtr.Zero;
@@ -423,7 +445,7 @@ public partial class IslandWindow : Window, IIslandHost
         BackdropHost.Children.Add(_mediaView.Backdrop);
 
         // Home comes first and is what the notch opens to; notifications and the music follow it.
-        _homeView = new HomeView(this, _notifications, _usage);
+        _homeView = new HomeView(this, _notifications, _usage, _agents);
         _homeView.SeeAllRequested += () => SelectTab(_notificationsView);
         AddTab("Home", Icons.Glyph(Icons.Home, 15), _homeView);
         var bell = new Grid { Children = { Icons.PathIcon(Icons.Notifications, 16), _unreadDot } };
@@ -519,6 +541,8 @@ public partial class IslandWindow : Window, IIslandHost
         _media.Changed += OnMediaChanged;
         _notifications.Changed += () => _unreadDot.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         _notifications.Arrived += OnNotificationArrived;
+        _agents.Changed += SyncAgentDot;
+        _agents.StateChanged += OnAgentStateChanged;
         _audio.Changed += own => Dispatcher.BeginInvoke(() => OnVolumeChanged(own));
         _brightness.Changed += level => Dispatcher.BeginInvoke(() => OnBrightnessChanged(level));
         _power.PluggedChanged += plugged =>
@@ -539,9 +563,15 @@ public partial class IslandWindow : Window, IIslandHost
     {
         var starts = new List<Action> { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _controls.Start };
         if (snapshot)
+        {
             _usage.UseSample();
+            _agents.UseSample();
+        }
         else
+        {
             starts.Add(_usage.Start);
+            starts.Add(_agents.Start);
+        }
         foreach (var start in starts)
         {
             try
@@ -1145,6 +1175,32 @@ public partial class IslandWindow : Window, IIslandHost
         ShowAlert(new AlertInfo(Icons.Info, title, detail, NotificationAlertSeconds, Image: item.AppIcon));
     }
 
+    // ---------------------------------------------------------------- AI agent sessions
+
+    void SyncAgentDot()
+    {
+        var summary = _agents.Summary;
+        _agentDot.Visibility = summary == null ? Visibility.Collapsed : Visibility.Visible;
+        if (summary is AgentState state)
+            AgentDot.Paint(_agentDot, state);
+        else
+            _agentDot.BeginAnimation(OpacityProperty, null);
+        // Centred in the window like the pill, then moved to the pill's left end.
+        double pill = NotchSettings.PillWidths[_settings.GetString("pillSize")];
+        _agentDot.Margin = new Thickness(0, 0, 2 * (pill / 2 - 18), 0);
+    }
+
+    // Like notch-island: a session that starts waiting for you, or finishes its work, pops an alert.
+    void OnAgentStateChanged(AgentSession session, AgentState before)
+    {
+        if (!_settings.GetBool("alerts") || !IsVisible)
+            return;
+        if (session.State == AgentState.Waiting)
+            ShowAlert(new AlertInfo(Icons.Warning, $"{session.Name} needs you", session.Label, NotificationAlertSeconds, IconBrush: StateColors.Waiting));
+        else if (before == AgentState.Busy && session.State == AgentState.Idle)
+            ShowAlert(new AlertInfo(Icons.Check, $"{session.Name} is done", "Finished working", NotificationAlertSeconds, IconBrush: StateColors.Idle));
+    }
+
     // ---------------------------------------------------------------- Clock, volume, activities
 
     void UpdateClock()
@@ -1271,6 +1327,7 @@ public partial class IslandWindow : Window, IIslandHost
                 SyncPanelStyle();
                 break;
             case "pillSize":
+                SyncAgentDot();
                 Retarget();
                 break;
             case "panelWidth":
@@ -1339,13 +1396,15 @@ public partial class IslandWindow : Window, IIslandHost
                 if (target == "clipboard" && _clipboard.Items.Count == 0)
                     AddClipboardSamples();
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
                 SwapTo(tab.View);
                 _panelFade.Snap(1);
                 ApplyPanelFade();
+                if (target == "arrange")
+                    _controlView.Arrange();
                 if (Enum.TryParse<QuickListCard.ListKind>(target, ignoreCase: true, out var list) && list != QuickListCard.ListKind.None)
                     _controlView.OpenList(list);
                 break;

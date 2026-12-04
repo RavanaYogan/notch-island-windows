@@ -69,11 +69,16 @@ public sealed class NotchSettings
         ["githubUser"] = "",
         ["terminalShell"] = "powershell",
         ["webHome"] = "https://www.bing.com",
+        // The control centre's tiles in the order the user arranged them, as a comma-separated list of tile names.
+        ["controlOrder"] = "",
         // AI plan usage: a sign-in file holding an access token, the usage address and one extra "Name: value"
         // header. All empty by default; the usage tab only appears once they are filled in.
         ["usageCredentials"] = "",
         ["usageEndpoint"] = "",
         ["usageHeader"] = "",
+        // AI agent sessions: the folder where the agent keeps one JSON state file per running session (pid, status,
+        // name, cwd). Empty by default; the session dots only appear once it is set.
+        ["agentSessions"] = "",
     };
 
     static readonly Dictionary<string, string[]> Allowed = new()
@@ -91,7 +96,7 @@ public sealed class NotchSettings
     };
 
     // Keys the reset button leaves alone, like the GNOME version keeps the clock format.
-    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader" };
+    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader", "agentSessions" };
 
     readonly string _directory;
     readonly string _path;

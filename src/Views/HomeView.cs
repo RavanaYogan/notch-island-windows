@@ -13,14 +13,17 @@ using NotchIsland.Services;
 namespace NotchIsland.Views;
 
 // The tab the notch opens to on hover, laid out like notch-island's home without its calendar: the time and date,
-// AI usage and the system's CPU, memory and network side by side, and the two latest notifications below.
+// the AI agent's sessions and usage beside the system's CPU, memory and network, and the two latest notifications
+// below (click or swipe right to open one, swipe left to dismiss it).
 public sealed class HomeView : Grid, IPanelView
 {
     const int ListedNotifications = 2;
+    const int ListedSessions = 4;
 
     readonly IIslandHost _host;
     readonly NotificationService _notifications;
     readonly UsageService _usage;
+    readonly AgentSessions _agents;
     readonly SystemStats _stats = new();
     readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1.5) };
 
@@ -28,17 +31,22 @@ public sealed class HomeView : Grid, IPanelView
     readonly TextBlock _date = new() { FontSize = 14, Margin = new Thickness(12, 0, 0, 5), VerticalAlignment = VerticalAlignment.Bottom };
     readonly StackPanel _usageRows = new();
     readonly FrameworkElement _usageSection;
+    readonly StackPanel _sessionRows = new();
+    readonly FrameworkElement _sessionsSection;
+    readonly StackPanel _leftColumn = new();
+    readonly FrameworkElement _systemSection;
     readonly BarRow _cpu = new("CPU"), _memory = new("RAM");
     readonly TextBlock _network = new() { FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
     readonly StackPanel _notificationRows = new();
     readonly TextBlock _noNotifications = new() { Text = "No notifications", FontSize = 12, Margin = new Thickness(0, 2, 0, 2) };
     bool _active;
 
-    public HomeView(IIslandHost host, NotificationService notifications, UsageService usage)
+    public HomeView(IIslandHost host, NotificationService notifications, UsageService usage, AgentSessions agents)
     {
         _host = host;
         _notifications = notifications;
         _usage = usage;
+        _agents = agents;
 
         _time.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
         _time.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
@@ -46,16 +54,19 @@ public sealed class HomeView : Grid, IPanelView
         System.Windows.Documents.Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
         var clock = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12), Children = { _time, _date } };
 
+        _sessionsSection = Section("AI SESSIONS", _sessionRows);
         _usageSection = Section("AI USAGE", _usageRows);
+        _leftColumn.Children.Add(_sessionsSection);
+        _leftColumn.Children.Add(_usageSection);
         _network.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-        var system = Section("SYSTEM", new StackPanel { Children = { _cpu, _memory, _network } });
+        _systemSection = Section("SYSTEM", new StackPanel { Children = { _cpu, _memory, _network } });
         var columns = new Grid();
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(system, 2);
-        columns.Children.Add(_usageSection);
-        columns.Children.Add(system);
+        Grid.SetColumn(_systemSection, 2);
+        columns.Children.Add(_leftColumn);
+        columns.Children.Add(_systemSection);
 
         var seeAll = new Button { Style = (Style)Application.Current.FindResource("TextButton"), Content = "See all", VerticalAlignment = VerticalAlignment.Center };
         seeAll.Click += (_, _) => SeeAllRequested?.Invoke();
@@ -80,9 +91,11 @@ public sealed class HomeView : Grid, IPanelView
 
         _tick.Tick += (_, _) => SyncStats();
         _usage.Changed += () => Dispatcher.BeginInvoke(SyncUsage);
+        _agents.Changed += () => Dispatcher.BeginInvoke(SyncSessions);
         _notifications.Changed += () => Dispatcher.BeginInvoke(SyncNotifications);
         _stats.Sample();
         SyncClock();
+        SyncSessions();
         SyncUsage();
         SyncNotifications();
         SyncStats();
@@ -99,6 +112,7 @@ public sealed class HomeView : Grid, IPanelView
         if (cameOn)
         {
             SyncClock();
+            SyncSessions();
             SyncUsage();
             SyncNotifications();
             _stats.Sample();
@@ -137,17 +151,59 @@ public sealed class HomeView : Grid, IPanelView
         _network.Text = $"Down {SystemStats.Speed(_stats.DownBytesPerSecond)}    Up {SystemStats.Speed(_stats.UpBytesPerSecond)}";
     }
 
-    // The usage column only shows once a usage address is set; without it the system column takes its place.
+    // The left column holds the agent's sessions (where the agent is installed) and usage (once a usage address is
+    // set); with neither, the system column takes the whole width.
+    void SyncColumns()
+    {
+        bool sessions = _agents.IsAvailable;
+        bool usage = _usage.IsConfigured || _usage.IsSample;
+        _sessionsSection.Visibility = sessions ? Visibility.Visible : Visibility.Collapsed;
+        _usageSection.Visibility = usage ? Visibility.Visible : Visibility.Collapsed;
+        _usageSection.Margin = new Thickness(0, sessions ? 10 : 0, 0, 0);
+        bool left = sessions || usage;
+        _leftColumn.Visibility = left ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetColumn(_systemSection, left ? 2 : 0);
+        Grid.SetColumnSpan(_systemSection, left ? 1 : 3);
+    }
+
+    // A dot in the session's colour (blue and pulsing while it works, orange when it needs you, green when idle),
+    // its name and what it is doing.
+    void SyncSessions()
+    {
+        SyncColumns();
+        _sessionRows.Children.Clear();
+        if (!_agents.IsAvailable)
+            return;
+        if (_agents.Sessions.Count == 0)
+        {
+            var none = new TextBlock { Text = "No AI sessions", FontSize = 12 };
+            none.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+            _sessionRows.Children.Add(none);
+            return;
+        }
+        foreach (var session in _agents.Sessions.Take(ListedSessions))
+        {
+            var dot = AgentDot.Of(session.State, 8);
+            dot.Margin = new Thickness(0, 0, 8, 0);
+            var name = new TextBlock { Text = session.Name, FontSize = 12, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+            var status = new TextBlock { Text = session.Label, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis };
+            status.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+            var row = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 6) };
+            DockPanel.SetDock(dot, Dock.Left);
+            DockPanel.SetDock(status, Dock.Right);
+            row.Children.Add(dot);
+            row.Children.Add(status);
+            row.Children.Add(name);
+            _sessionRows.Children.Add(row);
+        }
+    }
+
+    // Usage rows: the limit, its bar and percentage, and the date and time it resets under the bar.
     void SyncUsage()
     {
         bool shown = _usage.IsConfigured || _usage.IsSample;
-        _usageSection.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
-        if (_usageSection.Parent is Grid columns && columns.Children.Count > 1)
-        {
-            var system = columns.Children[1];
-            Grid.SetColumn(system, shown ? 2 : 0);
-            Grid.SetColumnSpan(system, shown ? 1 : 3);
-        }
+        SyncColumns();
         _usageRows.Children.Clear();
         if (!shown)
             return;
@@ -167,7 +223,7 @@ public sealed class HomeView : Grid, IPanelView
             double percent = limit.ResetsAt is DateTime at && at <= DateTime.Now ? 0 : limit.Percent;
             var row = new BarRow(limit.Label);
             row.Set(percent, $"{Math.Round(percent)}%");
-            row.ToolTip = UsageView.ResetText(limit.ResetsAt, _host.Settings.GetBool("clock24h"));
+            row.SetNote(UsageView.ResetText(limit.ResetsAt, _host.Settings.GetBool("clock24h")));
             _usageRows.Children.Add(row);
         }
     }
@@ -215,19 +271,22 @@ public sealed class HomeView : Grid, IPanelView
         content.Children.Add(icon);
         content.Children.Add(right);
         content.Children.Add(texts);
-        var row = new Button { Style = (Style)Application.Current.FindResource("CardButton"), Content = content, Padding = new Thickness(10, 7, 8, 7), Margin = new Thickness(0, 0, 0, 6), ToolTip = "Open" };
-        row.Click += (_, _) =>
+        var row = new Button { Style = (Style)Application.Current.FindResource("CardButton"), Content = content, Padding = new Thickness(10, 7, 8, 7), ToolTip = "Open" };
+        void Open()
         {
             _notifications.Open(item);
             _host.Collapse();
-        };
+        }
+        row.Click += (_, _) => Open();
         row.MouseEnter += (_, _) => dismiss.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
         row.MouseLeave += (_, _) => dismiss.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
-        return row;
+        var swipeable = Swipe.Wrap(row, Open, () => _notifications.Dismiss(item));
+        swipeable.Margin = new Thickness(0, 0, 0, 6);
+        return swipeable;
     }
 
-    // A labelled bar like notch-island's stats: name, a slim track filled to the level, the value. It turns orange
-    // from 80% and red from 95%.
+    // A labelled bar like notch-island's stats: name, a slim track filled to the level, the value, and an optional
+    // note under the bar (when a usage limit resets). It turns orange from 80% and red from 95%.
     sealed class BarRow : Grid
     {
         static readonly Brush WarningBrush = Icons.BrushOf("#ff9f0a");
@@ -235,6 +294,7 @@ public sealed class HomeView : Grid, IPanelView
         readonly Border _track = new() { Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
         readonly Border _fill = new() { Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
         readonly TextBlock _value = new() { FontSize = 12, FontWeight = FontWeights.Bold, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        readonly TextBlock _note = new() { FontSize = 10.5, Margin = new Thickness(0, 2, 0, 0), Visibility = Visibility.Collapsed, TextTrimming = TextTrimming.CharacterEllipsis };
         double _percent;
 
         public BarRow(string name)
@@ -243,6 +303,8 @@ public sealed class HomeView : Grid, IPanelView
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var label = new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             label.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
             _track.SetResourceReference(Border.BackgroundProperty, "Track");
@@ -251,9 +313,14 @@ public sealed class HomeView : Grid, IPanelView
             System.Windows.Documents.Typography.SetNumeralAlignment(_value, FontNumeralAlignment.Tabular);
             SetColumn(_track, 1);
             SetColumn(_value, 2);
+            _note.SetResourceReference(TextBlock.ForegroundProperty, "Fg3");
+            SetColumn(_note, 1);
+            SetColumnSpan(_note, 2);
+            SetRow(_note, 1);
             Children.Add(label);
             Children.Add(_track);
             Children.Add(_value);
+            Children.Add(_note);
             _track.SizeChanged += (_, _) => Paint();
         }
 
@@ -268,6 +335,12 @@ public sealed class HomeView : Grid, IPanelView
             else
                 _fill.SetResourceReference(Border.BackgroundProperty, "Accent");
             Paint();
+        }
+
+        public void SetNote(string text)
+        {
+            _note.Text = text;
+            _note.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         void Paint() => _fill.Width = Math.Round(_track.ActualWidth * _percent / 100);

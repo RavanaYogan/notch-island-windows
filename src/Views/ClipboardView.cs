@@ -21,9 +21,10 @@ namespace NotchIsland.Views;
 // wheel) move along the row.
 public sealed class ClipboardView : Grid, IPanelView
 {
-    const double CardWidth = 168;
-    const double CardHeight = 190;
-    const double CardGap = 10;
+    const double CardWidth = 110;
+    const double CardHeight = 118;
+    const double CardGap = 8;
+    const double CardRadius = 13;
 
     enum Filter { All, Text, Links, Images, Files, Snippets }
 
@@ -206,16 +207,16 @@ public sealed class ClipboardView : Grid, IPanelView
     {
         var face = new Border
         {
-            Width = 30,
-            Height = 30,
-            CornerRadius = new CornerRadius(15),
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(13),
             Background = new SolidColorBrush(Color.FromArgb(0xe6, 0x2c, 0x2c, 0x2e)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xff, 0xff, 0xff)),
             BorderThickness = new Thickness(1),
             Child = new TextBlock
             {
                 Text = glyph,
-                FontSize = 11,
+                FontSize = 10,
                 Foreground = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -257,11 +258,11 @@ public sealed class ClipboardView : Grid, IPanelView
         var tint = new SolidColorBrush(color);
 
         // Header: the kind in its colour, and when it was copied (an x in its place on hover).
-        var kindGlyph = Icons.Glyph(glyph, 12, tint);
-        var kindLabel = new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.Bold, Foreground = tint, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        var when = new TextBlock { Text = NotificationsView.Ago(item.Time), FontSize = 12, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+        var kindGlyph = Icons.Glyph(glyph, 10, tint);
+        var kindLabel = new TextBlock { Text = label, FontSize = 11, FontWeight = FontWeights.Bold, Foreground = tint, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var when = new TextBlock { Text = NotificationsView.Ago(item.Time), FontSize = 10.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
         when.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-        var remove = new Button { Style = Style("DismissButton"), Content = Icons.Glyph(Icons.Close, 8), ToolTip = "Remove", Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
+        var remove = new Button { Style = Style("DismissButton"), Content = Icons.Glyph(Icons.Close, 7), ToolTip = "Remove", Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center, Width = 18, Height = 18 };
         remove.Click += (_, e) =>
         {
             e.Handled = true;
@@ -274,13 +275,13 @@ public sealed class ClipboardView : Grid, IPanelView
         top.Children.Add(corner);
         var head = new Border
         {
-            Height = 32,
-            Padding = new Thickness(12, 0, 10, 0),
+            Height = 24,
+            Padding = new Thickness(9, 0, 6, 0),
             Background = new SolidColorBrush(Color.FromArgb(0x38, color.R, color.G, color.B)),
             Child = top,
         };
 
-        var footer = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(12, 0, 12, 10), VerticalAlignment = VerticalAlignment.Bottom };
+        var footer = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(9, 0, 9, 7), VerticalAlignment = VerticalAlignment.Bottom };
         footer.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
 
         var body = new Grid();
@@ -300,7 +301,7 @@ public sealed class ClipboardView : Grid, IPanelView
                 body.Children.Add(picture);
                 var shade = new Border
                 {
-                    Height = 40,
+                    Height = 30,
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Background = new LinearGradientBrush(Color.FromArgb(0, 0, 0, 0), Color.FromArgb(0xa0, 0, 0, 0), 90),
                 };
@@ -325,19 +326,19 @@ public sealed class ClipboardView : Grid, IPanelView
         }
         if (content != null)
         {
-            content.Margin = new Thickness(12, 10, 12, 6);
+            content.Margin = new Thickness(9, 6, 9, 3);
             SetRow(content, 1);
             body.Children.Add(content);
         }
         SetRow(footer, 2);
         body.Children.Add(footer);
 
-        var clip = new RectangleGeometry(new Rect(0, 0, CardWidth, CardHeight), 16, 16);
+        var clip = new RectangleGeometry(new Rect(0, 0, CardWidth, CardHeight), CardRadius, CardRadius);
         var card = new Border
         {
             Width = CardWidth,
             Height = CardHeight,
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = new CornerRadius(CardRadius),
             Clip = clip,
             Child = body,
             Cursor = Cursors.Hand,
@@ -405,10 +406,10 @@ public sealed class ClipboardView : Grid, IPanelView
         var text = new TextBlock
         {
             Text = item.Text.Trim(),
-            FontSize = 12.5,
+            FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            LineHeight = 17,
+            LineHeight = 15,
         };
         text.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
         return text;
@@ -416,15 +417,15 @@ public sealed class ClipboardView : Grid, IPanelView
 
     static FrameworkElement SnippetContent(ClipItem item)
     {
-        var lines = item.Text.Replace("\r", "").Split('\n').Take(8);
+        var lines = item.Text.Replace("\r", "").Split('\n').Take(6);
         var text = new TextBlock
         {
             Text = string.Join("\n", lines).TrimEnd(),
-            FontSize = 11,
+            FontSize = 10,
             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            LineHeight = 15,
+            LineHeight = 13,
         };
         text.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
         return text;
@@ -434,9 +435,9 @@ public sealed class ClipboardView : Grid, IPanelView
     {
         string url = item.Text.Trim();
         string host = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host.Replace("www.", "") : url;
-        var name = new TextBlock { Text = host, FontSize = 14, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
+        var name = new TextBlock { Text = host, FontSize = 12.5, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
         name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
-        var address = new TextBlock { Text = url, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 64, Margin = new Thickness(0, 3, 0, 0) };
+        var address = new TextBlock { Text = url, FontSize = 10.5, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 42, Margin = new Thickness(0, 2, 0, 0) };
         address.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
         return new StackPanel { Children = { name, address } };
     }
@@ -446,33 +447,33 @@ public sealed class ClipboardView : Grid, IPanelView
     {
         if (item.Files.Count == 1)
         {
-            var tile = FileTile(item.Files[0], 42);
+            var tile = FileTile(item.Files[0], 30);
             tile.HorizontalAlignment = HorizontalAlignment.Left;
             var name = new TextBlock
             {
                 Text = Path.GetFileName(item.Files[0]),
-                FontSize = 12.5,
+                FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 36,
-                Margin = new Thickness(0, 10, 0, 0),
+                MaxHeight = 30,
+                Margin = new Thickness(0, 6, 0, 0),
             };
             name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
             return new StackPanel { Children = { tile, name } };
         }
-        var fan = new Canvas { Width = 100, Height = 42, HorizontalAlignment = HorizontalAlignment.Left };
+        var fan = new Canvas { Width = 72, Height = 30, HorizontalAlignment = HorizontalAlignment.Left };
         var shown = item.Files.Take(3).ToList();
         for (int i = shown.Count - 1; i >= 0; i--)
         {
-            var tile = FileTile(shown[i], 42);
-            Canvas.SetLeft(tile, i * 24);
-            tile.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 8, ShadowDepth = 0, Opacity = 0.5 };
+            var tile = FileTile(shown[i], 30);
+            Canvas.SetLeft(tile, i * 17);
+            tile.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = 0.5 };
             fan.Children.Add(tile);
         }
-        var count = new TextBlock { Text = $"{item.Files.Count} files", FontSize = 15, Margin = new Thickness(0, 10, 0, 0) };
+        var count = new TextBlock { Text = $"{item.Files.Count} files", FontSize = 12.5, Margin = new Thickness(0, 6, 0, 0) };
         count.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
-        var first = new TextBlock { Text = Path.GetFileName(item.Files[0]), FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        var first = new TextBlock { Text = Path.GetFileName(item.Files[0]), FontSize = 11, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         first.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
         return new StackPanel { Children = { fan, count, first } };
     }
