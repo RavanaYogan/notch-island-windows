@@ -41,6 +41,23 @@ public sealed class UsageService : IDisposable
 
     public event Action Changed;
 
+    // Snapshot renders show made-up readings and never call the usage address.
+    public bool IsSample { get; private set; }
+
+    public void UseSample()
+    {
+        IsSample = true;
+        Plan = "pro";
+        Limits = new[]
+        {
+            new UsageLimit("Session", 34, DateTime.Now.AddHours(2.5)),
+            new UsageLimit("Weekly", 86, DateTime.Now.AddDays(3)),
+        };
+        UpdatedAt = DateTime.Now;
+        State = UsageState.Ready;
+        Changed?.Invoke();
+    }
+
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(_settings.GetString("usageCredentials")) &&
         Uri.TryCreate(_settings.GetString("usageEndpoint"), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
@@ -63,7 +80,7 @@ public sealed class UsageService : IDisposable
 
     public async Task RefreshAsync()
     {
-        if (_busy || !IsConfigured)
+        if (_busy || IsSample || !IsConfigured)
             return;
         _busy = true;
         try
