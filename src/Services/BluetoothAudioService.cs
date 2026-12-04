@@ -12,6 +12,13 @@ namespace NotchIsland.Services;
 
 public sealed record AudioDeviceInfo(string Name, int? Battery);
 
+// A paired Bluetooth device as the control centre lists it. MajorClass is the Bluetooth device class (1 computer,
+// 2 phone, 4 audio, 5 mouse or keyboard), or -1 when unknown.
+public sealed record PairedDevice(string Id, string Name, bool Connected, int MajorClass, string Address)
+{
+    public bool IsAudio => MajorClass == 4;
+}
+
 // Bluetooth headphones and earbuds connecting. Devices already connected when the app starts are not announced.
 // Only paired devices are watched: a watcher over every Bluetooth endpoint makes Windows search for new devices
 // (an inquiry scan), which interrupts headphone audio and can drop or delay connections. The paired list is read from
@@ -39,6 +46,47 @@ public sealed class BluetoothAudioService : IDisposable
     // Raised on the UI thread when headphones or earbuds connect.
     public event Action<AudioDeviceInfo> Connected;
 
+    // Raised on the UI thread when a paired device is added, removed, connects or disconnects.
+    public event Action DevicesChanged;
+
+    // The paired devices, connected ones first.
+    public IReadOnlyList<PairedDevice> Paired
+    {
+        get
+        {
+            lock (_devices)
+            {
+                return _devices.Values
+                    .Select(d => new PairedDevice(d.Id, string.IsNullOrWhiteSpace(d.Name) ? "Unknown device" : d.Name, IsConnected(d), MajorOf(d), AddressOf(d.Id)))
+                    .OrderByDescending(d => d.Connected)
+                    .ThenBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ToList();
+            }
+        }
+    }
+
+    static int MajorOf(DeviceInformation info) =>
+        info.Properties.TryGetValue(MajorClassKey, out var major) && major != null ? Convert.ToInt32(major) : -1;
+
+    // "Bluetooth#Bluetooth00:11:22:33:44:55-aa:bb:cc:dd:ee:ff": the device's own address is the part after the dash.
+    static string AddressOf(string id)
+    {
+        int dash = id?.LastIndexOf('-') ?? -1;
+        return dash < 0 ? "" : id[(dash + 1)..].Replace(":", "").ToLowerInvariant();
+    }
+
+    void RaiseDevicesChanged()
+    {
+        if (_ready)
+            _ui.BeginInvoke(() => DevicesChanged?.Invoke());
+    }
+
+    // Headphones and speakers are connected or disconnected through their audio driver; returns false when that is
+    // not possible for this device (then Windows' Bluetooth settings can do it).
+    public static System.Threading.Tasks.Task<bool> SetConnectedAsync(PairedDevice device, bool connect) =>
+        System.Threading.Tasks.Task.Run(() => NotchIsland.Interop.BluetoothAudioLink.Set(device.Address, connect))
+            .WaitAsync(TimeSpan.FromSeconds(8));
+
     public void Start()
     {
         try
@@ -52,6 +100,7 @@ public sealed class BluetoothAudioService : IDisposable
                     _devices[info.Id] = info;
                     _connected[info.Id] = IsConnected(info);
                 }
+                RaiseDevicesChanged();
             };
             _watcher.Updated += (_, update) => OnUpdated(update);
             _watcher.Removed += (_, update) =>
@@ -61,6 +110,7 @@ public sealed class BluetoothAudioService : IDisposable
                     _devices.Remove(update.Id);
                     _connected.Remove(update.Id);
                 }
+                RaiseDevicesChanged();
             };
             _watcher.EnumerationCompleted += (_, _) => _ready = true;
             _watcher.Start();
@@ -86,6 +136,8 @@ public sealed class BluetoothAudioService : IDisposable
             was = _connected.TryGetValue(update.Id, out var known) && known;
             now = IsConnected(info);
             _connected[update.Id] = now;
+            if (was != now)
+                RaiseDevicesChanged();
             if (!_ready || was || !now)
                 return;
             // Earbuds that drop and come back within a moment are announced once.

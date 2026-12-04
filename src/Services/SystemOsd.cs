@@ -15,6 +15,8 @@ namespace NotchIsland.Services;
 // makers' popups (the ASUS one shows for the brightness and volume keys) are ordinary windows, hidden the moment
 // they appear.
 //
+// Win+A, which opens Windows' quick settings, opens the notch's control centre instead while QuickSettingsActive is set.
+//
 // Everything runs on a thread of its own with its own message loop, so a busy UI thread never delays a key press.
 // While the notch is hidden (a fullscreen game or video) or its level pills are switched off, nothing is taken
 // over and the usual popups show.
@@ -23,6 +25,10 @@ public sealed class SystemOsd : IDisposable
     const int WH_KEYBOARD_LL = 13;
     const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105, WM_QUIT = 0x0012;
     const int VK_VOLUME_MUTE = 0xAD, VK_VOLUME_DOWN = 0xAE, VK_VOLUME_UP = 0xAF;
+    const int VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_A = 0x41;
+    // An unassigned key, pressed while Windows is held so letting go of it does not open Start.
+    const ushort VK_UNASSIGNED = 0xE8;
+    const uint LLKHF_INJECTED = 0x10;
     const uint EVENT_OBJECT_SHOW = 0x8002;
     const uint WINEVENT_OUTOFCONTEXT = 0x0000, WINEVENT_SKIPOWNPROCESS = 0x0002;
     const int OBJID_WINDOW = 0;
@@ -41,7 +47,8 @@ public sealed class SystemOsd : IDisposable
     // Kept alive for as long as the hooks are set.
     HookProc _keyboardProc;
     WinEventProc _showProc;
-    volatile bool _active;
+    volatile bool _active, _quickSettings;
+    bool _leftWin, _rightWin, _swallowA;
 
     public SystemOsd(AudioService audio)
     {
@@ -56,6 +63,16 @@ public sealed class SystemOsd : IDisposable
         get => _active;
         set => _active = value;
     }
+
+    // Set by the window: true while the notch is on screen and stands in for Windows' quick settings.
+    public bool QuickSettingsActive
+    {
+        get => _quickSettings;
+        set => _quickSettings = value;
+    }
+
+    // Raised on the hook's thread when Win+A is pressed while QuickSettingsActive is set.
+    public event Action QuickSettingsRequested;
 
     void Run()
     {
@@ -79,6 +96,8 @@ public sealed class SystemOsd : IDisposable
 
     IntPtr OnKey(int code, IntPtr message, IntPtr data)
     {
+        if (code >= 0 && OnQuickSettingsKey(message.ToInt32(), data))
+            return new IntPtr(1);
         if (code >= 0 && _active && _audio.IsAvailable)
         {
             int key = Marshal.ReadInt32(data);
@@ -109,6 +128,77 @@ public sealed class SystemOsd : IDisposable
         }
         return CallNextHookEx(IntPtr.Zero, code, message, data);
     }
+
+    bool OnQuickSettingsKey(int kind, IntPtr data)
+    {
+        int key = Marshal.ReadInt32(data);
+        uint flags = (uint)Marshal.ReadInt32(data, 8);
+        bool down = kind is WM_KEYDOWN or WM_SYSKEYDOWN;
+        bool up = kind is WM_KEYUP or WM_SYSKEYUP;
+        if (key == VK_LWIN)
+            _leftWin = down || (!up && _leftWin);
+        else if (key == VK_RWIN)
+            _rightWin = down || (!up && _rightWin);
+        if (key != VK_A || (flags & LLKHF_INJECTED) != 0)
+            return false;
+        if (up && _swallowA)
+        {
+            _swallowA = false;
+            return true;
+        }
+        if (!down || !_quickSettings || !(_leftWin || _rightWin))
+            return false;
+        // Held keys repeat their key-down; only the first press opens the panel.
+        if (!_swallowA)
+        {
+            _swallowA = true;
+            MaskStart();
+            Task.Run(() =>
+            {
+                try
+                {
+                    QuickSettingsRequested?.Invoke();
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"opening the control centre failed: {e.Message}");
+                }
+            });
+        }
+        return true;
+    }
+
+    // Windows opens Start when the Windows key goes up with no other key seen; a tap of an unassigned key prevents it.
+    static void MaskStart()
+    {
+        var inputs = new[]
+        {
+            new Input { Type = 1, Key = new KeyInput { Vk = VK_UNASSIGNED } },
+            new Input { Type = 1, Key = new KeyInput { Vk = VK_UNASSIGNED, Flags = 0x2 } },
+        };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KeyInput
+    {
+        public ushort Vk;
+        public ushort Scan;
+        public uint Flags;
+        public uint Time;
+        public IntPtr Extra;
+    }
+
+    // INPUT is a union whose largest member (the mouse input) is 32 bytes on 64-bit Windows; padding keeps the size right.
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct Input
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public KeyInput Key;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint SendInput(uint count, Input[] inputs, int size);
 
     void OnShow(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time)
     {

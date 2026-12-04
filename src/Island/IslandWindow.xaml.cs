@@ -23,9 +23,10 @@ namespace NotchIsland.Island;
 // The notch: a black pill at the top centre of the primary screen. It shows the time, turns into a wider media pill
 // while something plays, grows for alerts and live activities, and opens into a panel on hover.
 //
-// Motion: the island's width and height ride a lively spring when growing and a calm one when shrinking; corners
-// and the content crossfade ride a softer spring. On every change the old content fades out within the first
-// third of the crossfade while the new content fades in at once and drifts up into place.
+// Motion, after a phone's dynamic island: the island's width and height ride a lively spring when growing and a
+// calmer one when shrinking; corners and the content crossfade ride a softer spring. On every change the old content
+// shrinks, blurs and fades within the first third of the crossfade while the new content comes in from slightly
+// small and blurred, sharpens and pops to full size with a small bounce, drifting down into place.
 public partial class IslandWindow : Window, IIslandHost
 {
     enum Mode { Compact, Slim, Media, Event, Alert, Activity, Expanded }
@@ -47,6 +48,8 @@ public partial class IslandWindow : Window, IIslandHost
     const double CompactWindowHeight = 96;
     const double DriftPixels = 9;
     const double OutgoingShare = 0.3;
+    const double ContentScaleFrom = 0.86;
+    const double ContentBlur = 10;
     const int ExpandDelayMs = 150;
     const int CollapseDelayMs = 350;
     const int MediaGraceMs = 4000;
@@ -57,6 +60,8 @@ public partial class IslandWindow : Window, IIslandHost
         public bool Incoming;
         public double StartOpacity;
         public TranslateTransform Shift = new();
+        public ScaleTransform Scale = new();
+        public System.Windows.Media.Effects.BlurEffect Blur = new() { RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
     }
 
     readonly NotchSettings _settings;
@@ -66,6 +71,7 @@ public partial class IslandWindow : Window, IIslandHost
     readonly Spring _ear = new(CompactEar);
     readonly Spring _light = new(0);
     readonly Spring _crossfade = new(1);
+    readonly Spring _contentPop = new(1);
     readonly Spring _panelFade = new(1);
     readonly Spring _pillBackdrop = new(0);
     readonly Dictionary<Mode, Layer> _layers = new();
@@ -78,6 +84,8 @@ public partial class IslandWindow : Window, IIslandHost
     TimeSpan _lastFrame;
     bool _isTall;
     bool _hovering;
+    // Opened from the keyboard: stays open without the pointer.
+    bool _pinned;
     bool _hasAlert, _hasActivity, _hasEvent;
     double _eventWidth, _eventHeight;
     bool _isLightPanel;
@@ -163,7 +171,9 @@ public partial class IslandWindow : Window, IIslandHost
         {
             layer.Element.Opacity = 0;
             layer.Element.IsHitTestVisible = false;
-            layer.Element.RenderTransform = layer.Shift;
+            // Scaled from the top centre, where the island hangs from.
+            layer.Element.RenderTransformOrigin = new Point(0.5, 0);
+            layer.Element.RenderTransform = new TransformGroup { Children = { layer.Scale, layer.Shift } };
         }
         _layers[Mode.Compact].Incoming = true;
         CompactLayer.Opacity = 1;
@@ -267,6 +277,7 @@ public partial class IslandWindow : Window, IIslandHost
 
     public void Collapse()
     {
+        _pinned = false;
         _hovering = false;
         _hoverTimer.Stop();
         SetMode(RestingMode());
@@ -303,6 +314,7 @@ public partial class IslandWindow : Window, IIslandHost
         Native.AddClipboardFormatListener(_hwnd);
         // The notch's level pills replace the machine's own volume and brightness popups while it is on screen.
         _systemOsd = new SystemOsd(_audio);
+        _systemOsd.QuickSettingsRequested += () => Dispatcher.BeginInvoke(ToggleControlCentre);
         IsVisibleChanged += (_, _) => SyncSystemOsd();
         SyncSystemOsd();
 
@@ -310,6 +322,12 @@ public partial class IslandWindow : Window, IIslandHost
         _screen.Changed += OnScreenChanged;
         _screen.ThemeChanged += SyncPanelStyle;
         _screen.ForegroundChanged += KeepOnTop;
+        // Picking another window closes a control centre opened from the keyboard, like Windows' own.
+        _screen.ForegroundChanged += () =>
+        {
+            if (_pinned && Native.GetForegroundWindow() != _hwnd)
+                Collapse();
+        };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(Place);
     }
 
@@ -412,7 +430,7 @@ public partial class IslandWindow : Window, IIslandHost
             // Usage wears its own warm orange when picked, like its rings.
             _tabs[^1].Tab.Resources["Accent"] = Icons.BrushOf("#D97757");
         }
-        _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power);
+        _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power, _bluetooth);
         AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
         _tabs.First(t => t.View == _mediaView).Tab.IsChecked = true;
         _shownView = _mediaView;
@@ -514,9 +532,13 @@ public partial class IslandWindow : Window, IIslandHost
     }
 
     // Services start once the window exists, so their first events find everything ready.
-    public void StartServices()
+    // A snapshot render works offline: the usage check, the only call that leaves the machine, is not started.
+    public void StartServices(bool snapshot = false)
     {
-        foreach (var start in new Action[] { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _usage.Start, _controls.Start })
+        var starts = new List<Action> { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _controls.Start };
+        if (!snapshot)
+            starts.Add(_usage.Start);
+        foreach (var start in starts)
         {
             try
             {
@@ -613,6 +635,17 @@ public partial class IslandWindow : Window, IIslandHost
         if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.Captured != null)
             return;
         bool over = CursorOverNotch();
+        if (_pinned)
+        {
+            // Once the pointer comes over the panel it behaves like a hovered one again.
+            if (over)
+            {
+                _pinned = false;
+                _hovering = true;
+                _hoverTimer.Stop();
+            }
+            return;
+        }
         if (!over && _hovering)
             SetHover(false);
         else if (!over && _mode == Mode.Expanded && !_hoverTimer.IsEnabled)
@@ -625,7 +658,7 @@ public partial class IslandWindow : Window, IIslandHost
         }
     }
 
-    void Decide() => SetMode(_hovering ? Mode.Expanded : RestingMode());
+    void Decide() => SetMode(_hovering || _pinned ? Mode.Expanded : RestingMode());
 
     // The slim strip shows no content; every other mode has its own layer.
     Layer LayerOf(Mode mode) => mode == Mode.Slim ? null : _layers[mode];
@@ -649,6 +682,8 @@ public partial class IslandWindow : Window, IIslandHost
             target.StartOpacity = Math.Min(target.StartOpacity, 0.25);
         _crossfade.Snap(0);
         _crossfade.Target = 1;
+        _contentPop.Snap(0);
+        _contentPop.Target = 1;
 
         if (mode == Mode.Expanded)
         {
@@ -762,23 +797,36 @@ public partial class IslandWindow : Window, IIslandHost
         moving |= _ear.Step(dt, SpringSpec.Fade);
         moving |= _light.Step(dt, SpringSpec.Fade);
         moving |= _crossfade.Step(dt, SpringSpec.Fade);
+        moving |= _contentPop.Step(dt, SpringSpec.Pop);
         moving |= _pillBackdrop.Step(dt, SpringSpec.Fade);
 
-        // Outgoing content is gone within the first third; incoming content fades in at once and drifts up.
+        // Outgoing content shrinks, blurs and is gone within the first third; incoming content fades in at once,
+        // sharpens and pops up to size (the pop spring may overshoot a touch) while drifting into place.
         double p = Math.Clamp(_crossfade.Value, 0, 1);
+        double pop = _contentPop.Value;
         foreach (var layer in _layers.Values)
         {
-            double opacity;
+            double opacity, scale, blur;
             if (layer.Incoming)
             {
-                opacity = layer.StartOpacity + (1 - layer.StartOpacity) * p;
-                layer.Shift.Y = DriftPixels * (1 - EaseOut(p)) * (1 - layer.StartOpacity);
+                // Content that was already on screen (a change mid-animation) only finishes what is left.
+                double travel = 1 - layer.StartOpacity;
+                opacity = layer.StartOpacity + travel * p;
+                layer.Shift.Y = -DriftPixels * (1 - EaseOut(p)) * travel;
+                scale = 1 - (1 - ContentScaleFrom) * (1 - pop) * travel;
+                blur = ContentBlur * (1 - EaseOut(p)) * travel;
             }
             else
             {
-                opacity = layer.StartOpacity * Math.Max(0, 1 - p / OutgoingShare);
+                double gone = Math.Min(1, p / OutgoingShare);
+                opacity = layer.StartOpacity * (1 - gone);
                 layer.Shift.Y = 0;
+                scale = 1 - 0.08 * gone;
+                blur = ContentBlur * gone;
             }
+            layer.Scale.ScaleX = scale;
+            layer.Scale.ScaleY = scale;
+            SetBlur(layer, opacity > 0.001 ? blur : 0);
             layer.Element.Opacity = opacity;
             layer.Element.Visibility = opacity > 0.001 ? Visibility.Visible : Visibility.Hidden;
         }
@@ -792,6 +840,20 @@ public partial class IslandWindow : Window, IIslandHost
             _animating = false;
             OnSettled();
         }
+    }
+
+    // The blur is only attached while it shows, so settled content stays sharp and cheap to draw.
+    static void SetBlur(Layer layer, double radius)
+    {
+        if (radius < 0.3)
+        {
+            if (layer.Element.Effect != null)
+                layer.Element.Effect = null;
+            return;
+        }
+        layer.Blur.Radius = radius;
+        if (layer.Element.Effect != layer.Blur)
+            layer.Element.Effect = layer.Blur;
     }
 
     void OnSettled()
@@ -1058,7 +1120,8 @@ public partial class IslandWindow : Window, IIslandHost
         var now = DateTime.Now;
         bool is24 = _settings.GetBool("clock24h");
         string time = now.ToString(is24 ? "HH:mm" : "h:mm");
-        CompactTime.Text = time;
+        // The resting notch reads like a phone's status bar: "10:30 AM".
+        CompactTime.Text = is24 ? time : now.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
         PillTime.Text = time;
         if (_mediaPillWanted)
             FitMediaPill();
@@ -1129,15 +1192,44 @@ public partial class IslandWindow : Window, IIslandHost
 
     void SyncSystemOsd()
     {
-        if (_systemOsd != null)
-            _systemOsd.Active = IsVisible && _settings.GetBool("osd");
+        if (_systemOsd == null)
+            return;
+        _systemOsd.Active = IsVisible && _settings.GetBool("osd");
+        _systemOsd.QuickSettingsActive = IsVisible && _settings.GetBool("quickSettings");
+    }
+
+    // Win+A: the control centre opens and stays open, without the pointer on it, until the pointer has been over it
+    // and leaves, another window is picked, or Win+A is pressed again.
+    void ToggleControlCentre()
+    {
+        if (_mode == Mode.Expanded && _shownView == _controlView)
+        {
+            _pinned = false;
+            _hovering = CursorOverNotch();
+            if (!_hovering)
+                SetMode(RestingMode());
+            return;
+        }
+        foreach (var (tab, view) in _tabs)
+            tab.IsChecked = view == _controlView;
+        _pinned = true;
+        if (_mode == Mode.Expanded)
+            ShowTab(_controlView);
+        else
+        {
+            _pendingView = null;
+            SwapTo(_controlView);
+            _panelFade.Snap(1);
+            ApplyPanelFade();
+            SetMode(Mode.Expanded);
+        }
     }
 
     void OnSettingChanged(string key)
     {
         switch (key)
         {
-            case "osd":
+            case "osd" or "quickSettings":
                 SyncSystemOsd();
                 break;
             case "accent":
@@ -1210,13 +1302,15 @@ public partial class IslandWindow : Window, IIslandHost
                 break;
             default:
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
                 SwapTo(tab.View);
                 _panelFade.Snap(1);
                 ApplyPanelFade();
+                if (Enum.TryParse<QuickListCard.ListKind>(target, ignoreCase: true, out var list) && list != QuickListCard.ListKind.None)
+                    _controlView.OpenList(list);
                 break;
         }
     }
@@ -1239,7 +1333,11 @@ public partial class IslandWindow : Window, IIslandHost
             layer.Element.Opacity = shown ? 1 : 0;
             layer.Element.Visibility = shown ? Visibility.Visible : Visibility.Hidden;
             layer.Shift.Y = 0;
+            layer.Scale.ScaleX = 1;
+            layer.Scale.ScaleY = 1;
+            layer.Element.Effect = null;
         }
+        _contentPop.Snap(1);
         PillBackdropImage.BeginAnimation(OpacityProperty, null);
         PillBackdropImage.Opacity = 1;
         _light.Snap(_light.Target);

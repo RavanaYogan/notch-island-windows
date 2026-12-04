@@ -19,6 +19,9 @@ public sealed class ControlCentreService
 
     readonly Dispatcher _ui;
     Radio _wifi, _bluetooth;
+    Radio[] _radios = Array.Empty<Radio>();
+    // The radios that were on when airplane mode came on, switched back on when it goes off.
+    Radio[] _beforeAirplane = Array.Empty<Radio>();
 
     public ControlCentreService(Dispatcher ui) => _ui = ui;
 
@@ -26,6 +29,9 @@ public sealed class ControlCentreService
     public bool HasBluetooth => _bluetooth != null;
     public bool WifiOn => _wifi?.State == RadioState.On;
     public bool BluetoothOn => _bluetooth?.State == RadioState.On;
+    public bool HasRadios => _radios.Length > 0;
+    // Airplane mode, as Windows shows it: every radio off.
+    public bool AirplaneOn => _radios.Length > 0 && _radios.All(r => r.State != RadioState.On);
     public string NetworkName { get; private set; } = "";
     public bool DarkMode => !ReadLight("AppsUseLightTheme");
 
@@ -39,9 +45,10 @@ public sealed class ControlCentreService
             if (await Radio.RequestAccessAsync() == RadioAccessStatus.Allowed)
             {
                 var radios = await Radio.GetRadiosAsync();
+                _radios = radios.ToArray();
                 _wifi = radios.FirstOrDefault(r => r.Kind == RadioKind.WiFi);
                 _bluetooth = radios.FirstOrDefault(r => r.Kind == RadioKind.Bluetooth);
-                foreach (var radio in new[] { _wifi, _bluetooth }.Where(r => r != null))
+                foreach (var radio in _radios)
                     radio.StateChanged += (_, _) => Raise();
             }
         }
@@ -74,6 +81,23 @@ public sealed class ControlCentreService
         catch
         {
             return "";
+        }
+    }
+
+    public async Task SetAirplane(bool on)
+    {
+        if (on)
+        {
+            _beforeAirplane = _radios.Where(r => r.State == RadioState.On).ToArray();
+            foreach (var radio in _beforeAirplane)
+                await SetRadio(radio, false);
+        }
+        else
+        {
+            var back = _beforeAirplane.Length > 0 ? _beforeAirplane : _radios;
+            _beforeAirplane = Array.Empty<Radio>();
+            foreach (var radio in back)
+                await SetRadio(radio, true);
         }
     }
 

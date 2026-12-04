@@ -318,7 +318,8 @@
                 <ControlTemplate TargetType="ScrollViewer">
                     <Grid>
                         <ScrollContentPresenter CanContentScroll="{TemplateBinding CanContentScroll}"/>
-                        <ScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right" Width="4" Margin="0,2,-8,2"
+                        <!-- A scrollbar's default style asks for the system width (17px); MinWidth 0 lets it stay a hairline. -->
+                        <ScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right" Width="3" MinWidth="0" Margin="0,4,-6,4"
                                    Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}"
                                    Value="{TemplateBinding VerticalOffset}"
                                    Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}">
@@ -329,7 +330,7 @@
                                             <Thumb>
                                                 <Thumb.Template>
                                                     <ControlTemplate TargetType="Thumb">
-                                                        <Border Background="{DynamicResource Fg3}" Opacity="0.5" CornerRadius="2"/>
+                                                        <Border Background="{DynamicResource Fg3}" Opacity="0.55" CornerRadius="1.5"/>
                                                     </ControlTemplate>
                                                 </Thumb.Template>
                                             </Thumb>

@@ -43,7 +43,8 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
     readonly DotProgress _progress = new();
     readonly TextBlock _elapsed = TimeLabel(TextAlignment.Left);
     readonly TextBlock _remaining = TimeLabel(TextAlignment.Right);
-    readonly Button _previous, _playPause, _next;
+    readonly Button _previous, _playPause, _next, _loop;
+    readonly TextBlock _loopGlyph;
     readonly TextBlock _playGlyph;
     readonly Button _muteButton;
     readonly TextBlock _muteGlyph;
@@ -157,10 +158,18 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _previous.Click += (_, _) => _media.Previous();
         _playPause.Click += (_, _) => _media.PlayPause();
         _next.Click += (_, _) => _media.Next();
+        // Loop sits after next; an empty slot of the same size before previous keeps play in the middle.
+        _loopGlyph = Icons.Glyph(Icons.Repeat, 14, Brushes.White);
+        _loop = ControlButton(null, 14, 30, "Loop");
+        _loop.Content = _loopGlyph;
+        _loop.Margin = new Thickness(8, 0, 0, 0);
+        _loop.Click += (_, _) => _media.ToggleLoop();
         var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        controls.Children.Add(new Border { Width = 38 });
         controls.Children.Add(_previous);
         controls.Children.Add(_playPause);
         controls.Children.Add(_next);
+        controls.Children.Add(_loop);
         _playPause.Margin = new Thickness(10, 0, 10, 0);
 
         var bottomRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
@@ -248,6 +257,13 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _next.IsEnabled = has && (track.CanNext || track.CanSeek);
         _previous.ToolTip = has && !track.CanPrevious ? "Back 10 seconds" : "Previous";
         _next.ToolTip = has && !track.CanNext ? "Forward 10 seconds" : "Next";
+        bool looping = has && track.Looping;
+        _loop.IsEnabled = has && track.CanLoop;
+        _loop.ToolTip = looping ? "Loop is on" : "Loop";
+        _loopGlyph.Text = looping ? Icons.RepeatOne : Icons.Repeat;
+        _loopGlyph.Foreground = looping ? new SolidColorBrush(tint) : Brushes.White;
+        _loopGlyph.Opacity = looping ? 1 : 0.6;
+        _loop.Background = looping ? new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)) : Brushes.Transparent;
         _progress.Tint = tint;
         _progress.CanSeek = has && track.CanSeek;
         _progress.IsPlaying = has && track.IsPlaying && _active;

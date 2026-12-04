@@ -36,6 +36,10 @@ public sealed class MediaTrack
     public bool CanNext { get; init; }
     public bool CanSeek { get; init; }
     public DateTime LastPlayedAt { get; init; }
+    // Looping the item: through the player's own repeat when it has one, else the notch starts it over at the end.
+    public bool CanLoop { get; init; }
+    public bool Looping { get; init; }
+    public bool LoopByNotch { get; init; }
 
     // The position now: between the player's own updates it is carried forward on the wall clock while playing.
     public TimeSpan CurrentPosition
@@ -76,6 +80,8 @@ public sealed class MediaService : IDisposable
         // The last play, pause or seek, and the position at that moment.
         public DateTime StateSince;
         public TimeSpan StatePosition;
+        // Loop asked for on a player without its own repeat.
+        public bool NotchLoop;
     }
 
     // Sessions live in the players' own processes. A player that stops answering (a busy browser tab, a hung app)
@@ -275,6 +281,8 @@ public sealed class MediaService : IDisposable
                     CanPrevious: playback?.Controls?.IsPreviousEnabled ?? false,
                     CanNext: playback?.Controls?.IsNextEnabled ?? false,
                     CanPosition: playback?.Controls?.IsPlaybackPositionEnabled ?? false,
+                    CanRepeat: playback?.Controls?.IsRepeatEnabled ?? false,
+                    Repeat: playback?.AutoRepeatMode,
                     StartTime: timeline?.StartTime ?? TimeSpan.Zero, EndTime: timeline?.EndTime ?? TimeSpan.Zero,
                     Position: timeline?.Position ?? TimeSpan.Zero, LastUpdatedTime: timeline?.LastUpdatedTime ?? default);
             });
@@ -324,6 +332,9 @@ public sealed class MediaService : IDisposable
                 CanNext = state.CanNext,
                 CanSeek = state.CanPosition && duration > TimeSpan.Zero,
                 LastPlayedAt = entry.LastPlayedAt,
+                CanLoop = state.CanRepeat || (state.CanPosition && duration > TimeSpan.Zero),
+                Looping = state.CanRepeat ? state.Repeat is Windows.Media.MediaPlaybackAutoRepeatMode.Track : entry.NotchLoop,
+                LoopByNotch = !state.CanRepeat && entry.NotchLoop,
             };
             bool startedPlaying = state.Playing && _chosenId != null && _chosenId != id;
             if (startedPlaying && _entries.TryGetValue(_chosenId, out var chosen) && chosen.Track?.IsPlaying != true)
@@ -397,7 +408,7 @@ public sealed class MediaService : IDisposable
                 SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
                 Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = !t.IsPlaying, Position = t.CurrentPosition,
                 Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
-                LastPlayedAt = DateTime.UtcNow,
+                LastPlayedAt = DateTime.UtcNow, CanLoop = t.CanLoop, Looping = t.Looping, LoopByNotch = t.LoopByNotch,
             });
             await Try(() => Call(entry.Session.TryTogglePlayPauseAsync()));
         });
@@ -450,7 +461,7 @@ public sealed class MediaService : IDisposable
                 SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
                 Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = t.IsPlaying, Position = position,
                 Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
-                LastPlayedAt = t.LastPlayedAt,
+                LastPlayedAt = t.LastPlayedAt, CanLoop = t.CanLoop, Looping = t.Looping, LoopByNotch = t.LoopByNotch,
             });
             var session = entry.Session;
             await Try(async () =>
@@ -458,6 +469,91 @@ public sealed class MediaService : IDisposable
                 var start = await Call(() => session.GetTimelineProperties().StartTime);
                 return await Call(session.TryChangePlaybackPositionAsync((start + position).Ticks));
             });
+        });
+    }
+
+    // Loop on or off for the shown item.
+    public void ToggleLoop()
+    {
+        var track = Current;
+        if (track == null || !track.CanLoop)
+            return;
+        bool on = !track.Looping;
+        Post(async () =>
+        {
+            if (!_entries.TryGetValue(track.SessionId, out var entry) || entry.Track == null)
+                return;
+            var session = entry.Session;
+            bool native = await Call(() => session.GetPlaybackInfo()?.Controls?.IsRepeatEnabled ?? false);
+            entry.NotchLoop = !native && on;
+            var t = entry.Track;
+            entry.Track = new MediaTrack
+            {
+                SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
+                Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = t.IsPlaying, Position = t.Position,
+                Duration = t.Duration, PositionAt = t.PositionAt, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
+                LastPlayedAt = t.LastPlayedAt, CanLoop = t.CanLoop, Looping = on, LoopByNotch = entry.NotchLoop,
+            };
+            await Publish();
+            if (native)
+                await Try(() => Call(session.TryChangeAutoRepeatModeAsync(on ? Windows.Media.MediaPlaybackAutoRepeatMode.Track : Windows.Media.MediaPlaybackAutoRepeatMode.None)));
+        });
+        WatchLoop(on ? track.SessionId : null);
+    }
+
+    // For players without their own repeat: at the end of the item it is started over. Runs on the UI thread.
+    DispatcherTimer _loopWatch;
+    string _loopWatchId;
+    DateTime _sawPlaying, _restartedAt;
+
+    void WatchLoop(string id)
+    {
+        _loopWatchId = id;
+        if (id == null)
+            return;
+        if (_loopWatch == null)
+        {
+            _loopWatch = new DispatcherTimer(DispatcherPriority.Background, _ui) { Interval = TimeSpan.FromMilliseconds(250) };
+            _loopWatch.Tick += OnLoopWatch;
+        }
+        _loopWatch.Start();
+    }
+
+    void OnLoopWatch(object sender, EventArgs e)
+    {
+        var track = Players.FirstOrDefault(t => t.SessionId == _loopWatchId);
+        if (track == null || !track.Looping)
+        {
+            _loopWatch.Stop();
+            _loopWatchId = null;
+            return;
+        }
+        if (!track.LoopByNotch)
+            return;
+        var now = DateTime.UtcNow;
+        if (track.IsPlaying)
+            _sawPlaying = now;
+        if (track.Duration < TimeSpan.FromSeconds(3) || now - _restartedAt < TimeSpan.FromSeconds(2))
+            return;
+        // A video that ended stops at its end, paused; one that was playing a moment ago counts as ended.
+        bool atEnd = track.CurrentPosition >= track.Duration - TimeSpan.FromMilliseconds(600);
+        if (!atEnd || now - _sawPlaying > TimeSpan.FromSeconds(3))
+            return;
+        _restartedAt = now;
+        string id = track.SessionId;
+        bool resume = !track.IsPlaying;
+        Post(async () =>
+        {
+            if (!_entries.TryGetValue(id, out var entry))
+                return;
+            var session = entry.Session;
+            await Try(async () =>
+            {
+                var start = await Call(() => session.GetTimelineProperties().StartTime);
+                return await Call(session.TryChangePlaybackPositionAsync(start.Ticks));
+            });
+            if (resume)
+                await Try(() => Call(session.TryPlayAsync()));
         });
     }
 

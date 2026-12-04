@@ -130,7 +130,7 @@ public partial class App : Application
         if (waitIndex > 0 && waitIndex + 1 < args.Length)
             int.TryParse(args[waitIndex + 1], out wait);
         var island = new IslandWindow(_settings) { ForceLightPanel = Array.IndexOf(args, "--light") > 0 };
-        island.StartServices();
+        island.StartServices(snapshot: true);
         island.PrepareSnapshot(args[1]);
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(50, wait)) };
         timer.Tick += (_, _) =>
