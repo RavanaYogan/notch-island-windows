@@ -66,6 +66,20 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
 - A dark and light mode switch.
 - Lock, sleep, restart and shut down.
 
+**Appearance** (palette icon)
+
+Each choice is shown as a picture to click and is saved at once:
+- Shape: a notch that hangs from the screen's top edge, or an island floating just under it.
+- Progress bar: how the music card shows how far the song has played. Wave, Pixels, Comet, Song shape, Simple or
+  Hearts.
+- Background: the cover's colours behind the music card, or the plain surface.
+- Visualizer: pixels or bars beside the artwork on the media pill.
+
+**App switcher** (beside the control centre's icon)
+- Scroll over it to step through your open apps, front to back. Each one comes to the front as it comes up, with
+  its icon in the button and its title in the header.
+- Click it to go back to the previous app, like a quick Alt+Tab.
+
 **Live pills**
 - The notch shows volume, brightness, charger and headphone changes in place of Windows' own popups.
 
@@ -111,7 +125,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `arrange`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `arrange`, `island`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files

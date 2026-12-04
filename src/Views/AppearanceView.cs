@@ -1,0 +1,262 @@
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using NotchIsland.Core;
+using NotchIsland.Views.Media;
+
+namespace NotchIsland.Views;
+
+// Appearance, laid out like a Mac's settings: a rounded group per choice, its name and a line on what it does,
+// and a picture of each option to click. The picked one wears an accent ring. Choices are saved at once.
+public sealed class AppearanceView : Grid, IPanelView
+{
+    const double PreviewHeight = 40;
+    static readonly Color SampleTint = Color.FromRgb(0xff, 0x7a, 0x59);
+    static readonly Brush PreviewBack = Icons.BrushOf("#1c1c1e");
+
+    readonly NotchSettings _settings;
+    readonly List<(string Key, string Value, Border Frame, TextBlock Label)> _choices = new();
+
+    public AppearanceView(NotchSettings settings)
+    {
+        _settings = settings;
+
+        var shape = Group("Shape", "A floating island under the top edge, or a notch that hangs from it.", 2,
+            Choice("shape", "island", "Island", ShapePreview(island: true)),
+            Choice("shape", "notch", "Notch", ShapePreview(island: false)));
+
+        var progress = Group("Progress bar", "How the card shows how far the song has played.", 6,
+            Choice("progressStyle", "wave", "Wave", ProgressPreview("wave")),
+            Choice("progressStyle", "pixels", "Pixels", ProgressPreview("pixels")),
+            Choice("progressStyle", "comet", "Comet", ProgressPreview("comet")),
+            Choice("progressStyle", "shape", "Song shape", ProgressPreview("shape")),
+            Choice("progressStyle", "simple", "Simple", ProgressPreview("simple")),
+            Choice("progressStyle", "hearts", "Hearts", ProgressPreview("hearts")));
+
+        var background = Group("Background", "Behind the music card: the cover’s colours, or the plain surface.", 2,
+            Choice("mediaBackdrop", "cover", "Album colours", BackgroundPreview(cover: true)),
+            Choice("mediaBackdrop", "plain", "Plain", BackgroundPreview(cover: false)));
+
+        var visualizer = Group("Visualizer", "What plays beside the artwork on the pill.", 2,
+            Choice("pillVisualizer", "pixels", "Pixels", VisualizerPreview("pixels")),
+            Choice("pillVisualizer", "bars", "Bars", VisualizerPreview("bars")));
+
+        var lastRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+        lastRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        lastRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+        lastRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        SetColumn(visualizer, 2);
+        lastRow.Children.Add(background);
+        lastRow.Children.Add(visualizer);
+        progress.Margin = new Thickness(0, 8, 0, 0);
+
+        var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
+        stack.Children.Add(shape);
+        stack.Children.Add(progress);
+        stack.Children.Add(lastRow);
+        Children.Add(stack);
+
+        _settings.Changed += _ => SyncChoices();
+        SyncChoices();
+    }
+
+    public double? PreferredWidth => null;
+
+    public void SetActive(bool onScreen)
+    {
+        if (onScreen)
+            SyncChoices();
+    }
+
+    // A rounded group: the setting's name, what it does, and its options side by side.
+    static Border Group(string title, string description, int columns, params FrameworkElement[] options)
+    {
+        var name = new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeights.Bold };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+        var about = new TextBlock { Text = description, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+        about.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+        var grid = new UniformGrid { Columns = columns, Rows = 1, Margin = new Thickness(-3, 9, -3, 0) };
+        foreach (var option in options)
+            grid.Children.Add(option);
+        var group = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = new StackPanel { Children = { name, about, grid } },
+        };
+        group.SetResourceReference(Border.BackgroundProperty, "Card");
+        return group;
+    }
+
+    FrameworkElement Choice(string key, string value, string label, FrameworkElement preview)
+    {
+        preview.IsHitTestVisible = false;
+        var frame = new Border
+        {
+            Height = PreviewHeight,
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(2),
+            Background = PreviewBack,
+            ClipToBounds = true,
+            Child = preview,
+        };
+        var text = new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        // A plain clickable area, so the picture stretches to its share of the row.
+        var option = new Border
+        {
+            Background = Brushes.Transparent,
+            Child = new StackPanel { Children = { frame, text } },
+            Margin = new Thickness(3, 0, 3, 0),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            ToolTip = label,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new ScaleTransform(1, 1),
+        };
+        option.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            Press(option, true);
+        };
+        option.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            Press(option, false);
+            _settings.Set(key, value);
+        };
+        option.MouseLeave += (_, _) => Press(option, false);
+        _choices.Add((key, value, frame, text));
+        return option;
+    }
+
+    static void Press(Border option, bool down)
+    {
+        var scale = (ScaleTransform)option.RenderTransform;
+        var to = new System.Windows.Media.Animation.DoubleAnimation(down ? 0.95 : 1, System.TimeSpan.FromMilliseconds(down ? 90 : 220));
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, to);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, to);
+    }
+
+    void SyncChoices()
+    {
+        foreach (var (key, value, frame, label) in _choices)
+        {
+            bool picked = _settings.GetString(key) == value;
+            frame.SetResourceReference(Border.BorderBrushProperty, picked ? "Accent" : "Separator");
+            label.SetResourceReference(TextBlock.ForegroundProperty, picked ? "Fg" : "Fg2");
+            label.FontWeight = picked ? FontWeights.Bold : FontWeights.Normal;
+        }
+    }
+
+    // ---------------------------------------------------------------- Pictures of the options
+
+    // The top of a screen with a wallpaper, and the notch hanging from its edge or the island floating under it.
+    static FrameworkElement ShapePreview(bool island)
+    {
+        var wallpaper = new Border
+        {
+            Background = new LinearGradientBrush(Color.FromRgb(0x2f, 0x4a, 0x78), Color.FromRgb(0x7a, 0x48, 0x8a), 20),
+        };
+        FrameworkElement body;
+        if (island)
+        {
+            body = new Border
+            {
+                Width = 56,
+                Height = 14,
+                CornerRadius = new CornerRadius(7),
+                Background = Brushes.Black,
+                Margin = new Thickness(0, 5, 0, 0),
+            };
+        }
+        else
+        {
+            body = new Path
+            {
+                Data = Geometry.Parse("M 0,0 A 4,4 0 0 1 4,4 L 4,8 A 6,6 0 0 0 10,14 L 46,14 A 6,6 0 0 0 52,8 L 52,4 A 4,4 0 0 1 56,0 Z"),
+                Fill = Brushes.Black,
+            };
+        }
+        body.HorizontalAlignment = HorizontalAlignment.Center;
+        body.VerticalAlignment = VerticalAlignment.Top;
+        var time = new TextBlock { Text = "9:41", FontSize = 6.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
+        time.Margin = new Thickness(0, island ? 7 : 3.5, 0, 0);
+        return new Grid { Children = { wallpaper, body, time } };
+    }
+
+    static FrameworkElement ProgressPreview(string look)
+    {
+        var progress = new DotProgress
+        {
+            Look = look,
+            Tint = SampleTint,
+            Seed = "Notch Island",
+            Margin = new Thickness(6, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsPlaying = true,
+        };
+        progress.Set(0.62, true);
+        return progress;
+    }
+
+    // A tiny music card: cover, title and artist lines, over the cover's colours or the plain surface.
+    static FrameworkElement BackgroundPreview(bool cover)
+    {
+        var back = new Border
+        {
+            Background = cover
+                ? new LinearGradientBrush(Color.FromRgb(0xc2, 0x41, 0x0c), Color.FromRgb(0x5b, 0x21, 0xb6), 30)
+                : Brushes.Black,
+            Opacity = cover ? 0.85 : 1,
+        };
+        var art = new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(5),
+            Background = new LinearGradientBrush(Color.FromRgb(0xff, 0x9f, 0x0a), Color.FromRgb(0xff, 0x37, 0x5f), 45),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+        lines.Children.Add(new Border { Width = 30, Height = 3.5, CornerRadius = new CornerRadius(2), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left });
+        lines.Children.Add(new Border { Width = 20, Height = 3, CornerRadius = new CornerRadius(1.5), Background = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), Margin = new Thickness(0, 3, 0, 0), HorizontalAlignment = HorizontalAlignment.Left });
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { art, lines } };
+        return new Grid { Children = { back, row } };
+    }
+
+    // The closed media pill: the artwork at one end and the visualizer at the other.
+    static FrameworkElement VisualizerPreview(string style)
+    {
+        var art = new Border
+        {
+            Width = 14,
+            Height = 14,
+            CornerRadius = new CornerRadius(4),
+            Background = new LinearGradientBrush(Color.FromRgb(0xff, 0x9f, 0x0a), Color.FromRgb(0xff, 0x37, 0x5f), 45),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var equalizer = new EqualizerVisual { VerticalAlignment = VerticalAlignment.Center };
+        equalizer.SetLook(style, "medium", 1);
+        equalizer.Tint = SampleTint;
+        equalizer.IsPlaying = true;
+        var inside = new DockPanel { LastChildFill = false, Margin = new Thickness(5, 0, 10, 0) };
+        DockPanel.SetDock(art, Dock.Left);
+        DockPanel.SetDock(equalizer, Dock.Right);
+        inside.Children.Add(art);
+        inside.Children.Add(equalizer);
+        return new Border
+        {
+            Height = 22,
+            CornerRadius = new CornerRadius(11),
+            Margin = new Thickness(10, 0, 10, 0),
+            Background = Brushes.Black,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+            BorderThickness = new Thickness(0.8),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = inside,
+        };
+    }
+}
