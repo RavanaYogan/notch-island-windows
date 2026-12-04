@@ -123,6 +123,7 @@ public partial class IslandWindow : Window, IIslandHost
     ClipboardView _clipboardView;
     UsageView _usageView;
     WebSitesView _webView;
+    HomeView _homeView;
     ControlCentreView _controlView;
     readonly ControlCentreService _controls;
     readonly UsageService _usage;
@@ -421,7 +422,10 @@ public partial class IslandWindow : Window, IIslandHost
         _clipboardView = new ClipboardView(_clipboard);
         BackdropHost.Children.Add(_mediaView.Backdrop);
 
-        // Notifications sit at the left end, the music next to them; the media tab is still the one shown first.
+        // Home comes first and is what the notch opens to; notifications and the music follow it.
+        _homeView = new HomeView(this, _notifications, _usage);
+        _homeView.SeeAllRequested += () => SelectTab(_notificationsView);
+        AddTab("Home", Icons.Glyph(Icons.Home, 15), _homeView);
         var bell = new Grid { Children = { Icons.PathIcon(Icons.Notifications, 16), _unreadDot } };
         AddTab("Notifications", bell, _notificationsView);
         AddTab("Media", Icons.Glyph(Icons.Music, 15), _mediaView);
@@ -438,10 +442,11 @@ public partial class IslandWindow : Window, IIslandHost
         }
         _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power, _bluetooth);
         AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
-        _tabs.First(t => t.View == _mediaView).Tab.IsChecked = true;
-        _shownView = _mediaView;
-        _mediaView.Visibility = Visibility.Visible;
-        _mediaView.Opacity = 1;
+        _tabs.First(t => t.View == _homeView).Tab.IsChecked = true;
+        _shownView = _homeView;
+        _homeView.Visibility = Visibility.Visible;
+        _homeView.Opacity = 1;
+        HeaderTime.Visibility = Visibility.Hidden;
     }
 
     // Tabs are round icon buttons; the shown one wears the accent.
@@ -455,16 +460,7 @@ public partial class IslandWindow : Window, IIslandHost
             Margin = new Thickness(_tabs.Count == 0 ? 0 : 10, 0, 0, 0),
         };
         // A tab cannot be unchecked by clicking it again; picking another one switches.
-        tab.Click += (_, _) =>
-        {
-            tab.IsChecked = true;
-            foreach (var (other, _) in _tabs)
-            {
-                if (other != tab)
-                    other.IsChecked = false;
-            }
-            ShowTab(view);
-        };
+        tab.Click += (_, _) => SelectTab(view);
         TabStrip.Children.Add(tab);
         view.Visibility = Visibility.Collapsed;
         view.Opacity = 0;
@@ -560,21 +556,29 @@ public partial class IslandWindow : Window, IIslandHost
         StartDemo();
     }
 
-    // NOTCH_ISLAND_DEMO=1 plays the live events once after start, for checking their animations.
-    void StartDemo()
+    // Made-up clipboard entries of every kind, for the demo and for snapshot renders.
+    void AddClipboardSamples()
     {
-        if (Environment.GetEnvironmentVariable("NOTCH_ISLAND_DEMO") != "1")
-            return;
         var picture = new System.Windows.Media.Imaging.RenderTargetBitmap(320, 180, 96, 96, PixelFormats.Pbgra32);
         var drawing = new DrawingVisual();
         using (var dc = drawing.RenderOpen())
             dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0xff, 0x6b, 0x3d), Color.FromRgb(0x5b, 0x2a, 0xd6), 30), null, new Rect(0, 0, 320, 180));
         picture.Render(drawing);
         picture.Freeze();
-        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Files, Files = new[] { @"C:\Users\Public\report.pdf", @"C:\Users\Public\notes.txt" }, Text = "report.pdf", Time = DateTime.Now.AddMinutes(-42) });
-        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Image, Image = picture, Full = picture, Text = "320 × 180", SourceApp = "Snipping Tool", Time = DateTime.Now.AddMinutes(-9) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Files, Files = new[] { @"C:\Users\Public\Documents\report.pdf", @"C:\Users\Public\Documents\notes.txt", @"C:\Users\Public\Documents\budget.xlsx" }, Text = "report.pdf", Time = DateTime.Now.AddMinutes(-42) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Files, Files = new[] { @"C:\Users\Public\Downloads\Invoice October.pdf" }, Text = "Invoice October.pdf", Time = DateTime.Now.AddMinutes(-30) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Text, Text = "git log --oneline -5", SourceApp = "Terminal", Time = DateTime.Now.AddMinutes(-20) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Image, Image = picture, Full = picture, Text = "320 \u00d7 180", SourceApp = "Snipping Tool", Time = DateTime.Now.AddMinutes(-9) });
         _clipboard.AddSample(new ClipItem { Kind = ClipKind.Link, Text = "https://github.com/RavanaYogan/notch-island", SourceApp = "Brave", Time = DateTime.Now.AddMinutes(-3) });
         _clipboard.AddSample(new ClipItem { Kind = ClipKind.Text, Text = "Meet at the station at 7, bring the tickets and the charger.", SourceApp = "Notepad", Time = DateTime.Now });
+    }
+
+    // NOTCH_ISLAND_DEMO=1 plays the live events once after start, for checking their animations.
+    void StartDemo()
+    {
+        if (Environment.GetEnvironmentVariable("NOTCH_ISLAND_DEMO") != "1")
+            return;
+        AddClipboardSamples();
         var steps = new (double Seconds, Action Show)[]
         {
             (3, () => ShowEvent(LiveEvents.Charging(true, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
@@ -695,6 +699,16 @@ public partial class IslandWindow : Window, IIslandHost
 
         if (mode == Mode.Expanded)
         {
+            // Opening on hover always starts at home; Win+A has already picked the control centre.
+            if (previous != Mode.Expanded && !_pinned && _homeView != null && _shownView != _homeView)
+            {
+                foreach (var (tab, view) in _tabs)
+                    tab.IsChecked = view == _homeView;
+                _pendingView = null;
+                SwapTo(_homeView);
+                _panelFade.Snap(1);
+                ApplyPanelFade();
+            }
             _hoverGuard.Start();
             SetTall(true);
             OpenChanged?.Invoke(true);
@@ -935,6 +949,13 @@ public partial class IslandWindow : Window, IIslandHost
         EnsureAnimating();
     }
 
+    void SelectTab(FrameworkElement view)
+    {
+        foreach (var (tab, shown) in _tabs)
+            tab.IsChecked = shown == view;
+        ShowTab(view);
+    }
+
     void SwapTo(FrameworkElement view)
     {
         if (_shownView != null && _shownView != view)
@@ -944,6 +965,8 @@ public partial class IslandWindow : Window, IIslandHost
         }
         _shownView = view;
         view.Visibility = Visibility.Visible;
+        // Home has its own large clock.
+        HeaderTime.Visibility = view == _homeView ? Visibility.Hidden : Visibility.Visible;
         SyncViewsActive();
         SyncPanelStyle();
     }
@@ -1313,8 +1336,10 @@ public partial class IslandWindow : Window, IIslandHost
                 ShowAlert(new AlertInfo(Icons.Info, "Ravana", "Are you coming tonight? Bring the tickets and the charger.", 30));
                 break;
             default:
+                if (target == "clipboard" && _clipboard.Items.Count == 0)
+                    AddClipboardSamples();
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "web" => _webView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;

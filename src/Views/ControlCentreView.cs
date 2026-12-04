@@ -16,8 +16,8 @@ namespace NotchIsland.Views;
 
 // The control centre, in place of Windows' quick settings: pages of tiles (Wi-Fi, Bluetooth, night light, studio
 // effects, accessibility, energy saver, live captions, nearby sharing, cast, project, airplane mode, mobile hotspot
-// and dark mode), slim brightness and volume bars with the sound output picker, the battery, and lock, sleep,
-// restart, shut down and settings. A tile's arrow, or a right-click on it, drops down its list.
+// and dark mode) with thin upright brightness and volume bars beside them, the battery, the sound output picker,
+// and lock, sleep, restart, shut down and settings. A tile's arrow, or a right-click on it, drops down its list.
 public sealed class ControlCentreView : Grid, IPanelView
 {
     const int TilesPerPage = 6;
@@ -40,7 +40,6 @@ public sealed class ControlCentreView : Grid, IPanelView
 
     readonly TextBlock _volumeGlyph = Icons.Glyph(Icons.VolumeHigh, 14);
     readonly LevelBar _volume, _brightnessBar;
-    readonly FrameworkElement _brightnessRow;
     readonly TextBlock _battery = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _batteryGlyph = Icons.Glyph(Icons.Battery, 14);
     readonly Button _restart, _shutDown;
@@ -160,13 +159,31 @@ public sealed class ControlCentreView : Grid, IPanelView
             var dotHit = new Border { Background = Brushes.Transparent, Padding = new Thickness(3, 0, 3, 0), Child = dot, ToolTip = $"Page {index + 1}" };
             _dots.Children.Add(dotHit);
         }
+        // ---------------------------------------------------------------- Levels
+        // Thin upright bars at the right of the tiles, as tall as a page of them, so they take no room from the tiles.
+        _brightnessBar = new LevelBar(Icons.Glyph(Icons.Brightness, 13), "Brightness", vertical: true) { Margin = new Thickness(10, 0, 0, 0) };
+        _brightnessBar.ValueChanged += value => _brightness.SetLevel(value);
+        _volume = new LevelBar(_volumeGlyph, "Volume", vertical: true) { Margin = new Thickness(8, 0, 0, 0) };
+        _volume.ValueChanged += value =>
+        {
+            _audio.Volume = value;
+            if (value <= 0 != _audio.IsMuted)
+                _audio.IsMuted = value <= 0;
+            SyncVolumeGlyph(value);
+        };
+        var levels = new StackPanel { Orientation = Orientation.Horizontal, Children = { _brightnessBar, _volume } };
+
         var tileArea = new DockPanel { LastChildFill = true, Background = Brushes.Transparent };
+        DockPanel.SetDock(levels, Dock.Right);
         DockPanel.SetDock(_dots, Dock.Right);
+        tileArea.Children.Add(levels);
         tileArea.Children.Add(_dots);
         tileArea.Children.Add(_pageHost);
-        // The wheel pages through the tiles, one page per notch of the wheel.
+        // The wheel pages through the tiles, one page per notch of the wheel; over a level bar it moves the level.
         tileArea.PreviewMouseWheel += (_, e) =>
         {
+            if (levels.IsMouseOver)
+                return;
             e.Handled = true;
             if ((DateTime.UtcNow - _lastWheel).TotalMilliseconds < 280)
                 return;
@@ -175,33 +192,15 @@ public sealed class ControlCentreView : Grid, IPanelView
         };
         SyncDots();
 
-        // ---------------------------------------------------------------- Levels
-        _brightnessBar = new LevelBar(Icons.Glyph(Icons.Brightness, 14), "Brightness");
-        _brightnessBar.ValueChanged += value => _brightness.SetLevel(value);
-        _volume = new LevelBar(_volumeGlyph, "Volume");
-        _volume.ValueChanged += value =>
-        {
-            _audio.Volume = value;
-            if (value <= 0 != _audio.IsMuted)
-                _audio.IsMuted = value <= 0;
-            SyncVolumeGlyph(value);
-        };
         var outputs = new Button
         {
             Style = Style("IconButton"),
             Width = 30,
             Height = 30,
-            Margin = new Thickness(6, 0, 0, 0),
             ToolTip = "Sound output",
             Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Icons.Glyph("", 13), Icons.Glyph(Icons.ChevronRight, 8) } },
         };
         outputs.Click += (_, _) => OpenList(QuickListCard.ListKind.Output, true);
-        var volumeRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 8, 0, 0) };
-        DockPanel.SetDock(outputs, Dock.Right);
-        volumeRow.Children.Add(outputs);
-        volumeRow.Children.Add(_volume);
-        // The brightness bar lines up with the volume bar, leaving room under the output button.
-        _brightnessRow = new Border { Margin = new Thickness(0, 10, 36, 0), Child = _brightnessBar };
 
         // ---------------------------------------------------------------- Battery, power and settings
         var battery = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -217,7 +216,7 @@ public sealed class ControlCentreView : Grid, IPanelView
         _shutDown.Click += (_, _) => Armed(_shutDown, ControlCentreService.ShutDown);
         _disarm.Tick += (_, _) => Disarm();
         var powerRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in new[] { lockButton, sleep, _restart, _shutDown, settings })
+        foreach (var button in new[] { outputs, lockButton, sleep, _restart, _shutDown, settings })
         {
             button.Margin = new Thickness(8, 0, 0, 0);
             powerRow.Children.Add(button);
@@ -233,8 +232,6 @@ public sealed class ControlCentreView : Grid, IPanelView
         var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
         stack.Children.Add(tileArea);
         stack.Children.Add(_list);
-        stack.Children.Add(_brightnessRow);
-        stack.Children.Add(volumeRow);
         stack.Children.Add(bottomCard);
         Children.Add(stack);
 
@@ -399,7 +396,7 @@ public sealed class ControlCentreView : Grid, IPanelView
         if (!_volume.IsDragging)
             _volume.Value = volume;
         SyncVolumeGlyph(volume);
-        _brightnessRow.Visibility = _brightness.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
+        _brightnessBar.Visibility = _brightness.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
         if (!_brightnessBar.IsDragging)
             _brightnessBar.Value = _brightness.Level;
     }
@@ -477,11 +474,14 @@ public sealed class ControlCentreView : Grid, IPanelView
 
     // ---------------------------------------------------------------- Pieces
 
-    // A slim level bar in the style of Samsung's quick panel: a rounded track that fills from the left in the accent
-    // colour, its icon at the start and the level at the end. Drag or click anywhere on it, or scroll over it.
+    // A slim level bar in the style of Samsung's quick panel: a rounded track that fills in the accent colour, its icon
+    // at the start. Lying down it fills from the left and shows the level at the end; standing up (thin, beside the
+    // tiles) it fills from the bottom with the icon at its foot. Drag or click anywhere on it, or scroll over it.
     sealed class LevelBar : Border
     {
         const double BarHeight = 26;
+        const double UprightWidth = 26;
+        readonly bool _vertical;
         readonly Border _fill;
         readonly TextBlock _icon;
         readonly TextBlock _percent = new() { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
@@ -490,20 +490,42 @@ public sealed class ControlCentreView : Grid, IPanelView
         double _value;
         bool _dragging;
 
-        public LevelBar(TextBlock icon, string name)
+        public LevelBar(TextBlock icon, string name, bool vertical = false)
         {
             _name = name;
-            Height = BarHeight;
-            CornerRadius = new CornerRadius(BarHeight / 2);
+            _vertical = vertical;
+            if (vertical)
+            {
+                Width = UprightWidth;
+                CornerRadius = new CornerRadius(UprightWidth / 2);
+                _shape.RadiusX = _shape.RadiusY = UprightWidth / 2;
+            }
+            else
+            {
+                Height = BarHeight;
+                CornerRadius = new CornerRadius(BarHeight / 2);
+            }
             SetResourceReference(BackgroundProperty, "Card");
             Cursor = Cursors.Hand;
             Clip = _shape;
-            _fill = new Border { HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+            _fill = vertical
+                ? new Border { VerticalAlignment = VerticalAlignment.Bottom, Height = 0 }
+                : new Border { HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
             _fill.SetResourceReference(Border.BackgroundProperty, "Accent");
             _icon = icon;
-            icon.HorizontalAlignment = HorizontalAlignment.Left;
-            icon.VerticalAlignment = VerticalAlignment.Center;
-            icon.Margin = new Thickness(11, 0, 0, 0);
+            if (vertical)
+            {
+                icon.HorizontalAlignment = HorizontalAlignment.Center;
+                icon.VerticalAlignment = VerticalAlignment.Bottom;
+                icon.Margin = new Thickness(0, 0, 0, 9);
+                _percent.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                icon.HorizontalAlignment = HorizontalAlignment.Left;
+                icon.VerticalAlignment = VerticalAlignment.Center;
+                icon.Margin = new Thickness(11, 0, 0, 0);
+            }
             _percent.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
             System.Windows.Documents.Typography.SetNumeralAlignment(_percent, FontNumeralAlignment.Tabular);
             Child = new Grid { Children = { _fill, _icon, _percent } };
@@ -531,9 +553,14 @@ public sealed class ControlCentreView : Grid, IPanelView
         void Show(double value)
         {
             _value = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 1);
-            double filled = _value <= 0 ? 0 : Math.Max(BarHeight, Math.Round(ActualWidth * _value));
-            _fill.Width = filled;
-            _fill.CornerRadius = new CornerRadius(BarHeight / 2);
+            double round = _vertical ? UprightWidth : BarHeight;
+            double length = _vertical ? ActualHeight : ActualWidth;
+            double filled = _value <= 0 ? 0 : Math.Max(round, Math.Round(length * _value));
+            if (_vertical)
+                _fill.Height = filled;
+            else
+                _fill.Width = filled;
+            _fill.CornerRadius = new CornerRadius(round / 2);
             _percent.Text = $"{Math.Round(_value * 100)}%";
             ToolTip = $"{_name} {Math.Round(_value * 100)}%";
             if (filled > 30)
@@ -579,7 +606,8 @@ public sealed class ControlCentreView : Grid, IPanelView
 
         void Track(MouseEventArgs e)
         {
-            Show(e.GetPosition(this).X / Math.Max(1, ActualWidth));
+            var at = e.GetPosition(this);
+            Show(_vertical ? 1 - at.Y / Math.Max(1, ActualHeight) : at.X / Math.Max(1, ActualWidth));
             ValueChanged?.Invoke(_value);
         }
     }

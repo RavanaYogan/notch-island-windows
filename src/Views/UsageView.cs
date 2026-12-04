@@ -123,7 +123,7 @@ public sealed class UsageView : Grid, IPanelView
         var value = new TextBlock { Text = $"{Math.Round(percent)}%", FontSize = 12.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
         System.Windows.Documents.Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
         value.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
-        var resets = new TextBlock { Text = ResetText(limit.ResetsAt), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var resets = new TextBlock { Text = ResetText(limit.ResetsAt, _settings.GetBool("clock24h")), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         resets.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
 
         var row = new Grid { Margin = new Thickness(2, 0, 0, 9) };
@@ -147,14 +147,14 @@ public sealed class UsageView : Grid, IPanelView
         limit.ResetsAt is DateTime at && at <= DateTime.Now ? 0 : limit.Percent;
 
     // "resets 3:00 PM" today, "resets Fri 3:00 PM" on another day, in the notch's clock format.
-    string ResetText(DateTime? resetsAt)
+    public static string ResetText(DateTime? resetsAt, bool clock24h)
     {
         if (resetsAt is not DateTime at)
             return "";
         var now = DateTime.Now;
         if (at <= now)
             return "reset";
-        string time = at.ToString(_settings.GetBool("clock24h") ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
+        string time = at.ToString(clock24h ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
         return at.Date == now.Date ? $"resets {time}" : $"resets {at.ToString("ddd", CultureInfo.InvariantCulture)} {time}";
     }
 }

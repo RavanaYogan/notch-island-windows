@@ -15,6 +15,10 @@ It is written from scratch in C# and WPF.
 - Shows the time in the middle of the notch.
 - Hides itself while a full-screen app or video is open.
 
+**Home**
+- The notch opens here on hover: a large clock and the date, AI usage (when set up), CPU and memory bars with the
+  network speed, and your two latest notifications.
+
 **Media**
 - Shows the current track from any app that reports to Windows' media controls: cover art, title, artist and a seek bar.
 - Play/pause, previous, next and loop buttons.
@@ -27,7 +31,10 @@ It is written from scratch in C# and WPF.
 - Dismiss one, or clear all.
 
 **Clipboard**
-- Keeps your last 40 copied items (text, images and files) in memory, so you can copy them again.
+- Keeps your last 40 copied items (text, links, images, files and snippets of code or commands) in memory, so you
+  can copy them again.
+- Each item is a card in a scrolling row, with a coloured header showing its type and when you copied it.
+- Filters: All, Text, Links, Images, Files and Snippets.
 
 **Web**
 - Tiles for YT Music, YouTube and Spotify open each site in Brave as its own app window, already signed in. Without
@@ -46,7 +53,7 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
   - sound outputs
   - display modes
   - accessibility tools
-- Brightness and volume sliders, a sound output picker and the battery level.
+- Thin upright brightness and volume bars beside the tiles, a sound output picker and the battery level.
 - Lock, sleep, restart and shut down.
 
 **Live pills**
@@ -94,7 +101,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
@@ -119,7 +126,7 @@ exception is the AI usage tab: it is off by default and only connects to an HTTP
 src/
   App.xaml(.cs)      startup, single instance, snapshot mode
   Island/            the notch window, its motion and its modes
-  Views/             media, notifications, clipboard, web, control centre, usage
+  Views/             home, media, notifications, clipboard, web, control centre, usage
   Services/          media, audio, brightness, power, Wi-Fi, Bluetooth, notifications, clipboard, system popups
   Interop/           Win32 and Core Audio bindings (Wi-Fi profiles, sound outputs, Bluetooth audio)
   Core/              settings, springs, icons, logging
