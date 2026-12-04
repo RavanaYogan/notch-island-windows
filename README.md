@@ -1,0 +1,117 @@
+# Notch Island for Windows
+
+A Dynamic Island–style notch for Windows 11. A small black notch sits at the top centre of the screen and shows the
+time. Move the pointer over it and it opens into a panel with your media, notifications, clipboard history and a
+control centre. Volume, brightness, charging and headphone changes show up as small live pills.
+
+This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
+It is written from scratch in C# and WPF.
+
+> Status: early (0.1.0). It runs every day on the author's machine, but expect rough edges.
+
+## Features
+
+**Resting notch**
+- Shows the time in the middle of the notch.
+- Hides itself while a full-screen app or video is open.
+
+**Media**
+- Shows the current track from any app that reports to Windows' media controls: cover art, title, artist and a seek bar.
+- Play/pause, previous, next and loop buttons.
+- Optional animated visualiser (wave, bars, pixels or dots) and particle backdrop.
+- A compact media pill appears in the notch while something is playing.
+
+**Notifications**
+- Lists Windows notifications with each app's icon.
+- New notifications pop out of the notch.
+- Dismiss one, or clear all.
+
+**Clipboard**
+- Keeps your last 40 copied items (text, images and files) in memory, so you can copy them again.
+
+**Control centre**
+
+Win+A opens this instead of Windows' quick settings. You can turn that off in the settings.
+- Tiles: Wi-Fi, Bluetooth, night light, studio effects, accessibility, energy saver, live captions, nearby sharing,
+  cast, project, airplane mode, mobile hotspot and dark mode.
+- Right-click a tile, or click its arrow, to open a list:
+  - Wi-Fi networks
+  - paired Bluetooth devices (headphones and speakers connect from there)
+  - sound outputs
+  - display modes
+  - accessibility tools
+- Brightness and volume sliders, a sound output picker and the battery level.
+- Lock, sleep, restart and shut down.
+
+**Live pills**
+- The notch shows volume, brightness, charger and headphone changes in place of Windows' own popups.
+
+**AI usage** (optional, off by default)
+- Shows how much of an AI subscription's limits you have used.
+- Only appears once you set a usage address in the settings.
+
+## Requirements
+
+- Windows 10 (build 19041 or later) or Windows 11, 64-bit
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) to build it
+
+## Build and run
+
+```powershell
+git clone https://github.com/RavanaYogan/notch-island-windows.git
+cd notch-island-windows
+dotnet build NotchIsland.csproj -c Debug
+.\bin\Debug\net10.0-windows10.0.19041.0\NotchIsland.exe
+```
+
+### Install as a standalone app
+
+```powershell
+dotnet publish NotchIsland.csproj -c Release -r win-x64 --self-contained true -o "$env:LOCALAPPDATA\Programs\NotchIsland"
+& "$env:LOCALAPPDATA\Programs\NotchIsland\NotchIsland.exe"
+```
+
+The **Start with Windows** setting adds the installed copy to your sign-in apps.
+
+### Render a state to an image
+
+To check the layout without using the live notch, render a single state to a PNG file:
+
+```powershell
+NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
+```
+
+`<target>` is one of: `compact`, `pill`, `media`, `notifications`, `clipboard`, `usage`, `control`, `wifi`,
+`bluetooth`, `output`, `project` or `accessibility`.
+
+## Settings and files
+
+| What | Where |
+| --- | --- |
+| Settings | `%APPDATA%\notch-island\settings.json` |
+| Log | `%LOCALAPPDATA%\notch-island\notch-island.log` (capped at 512 KB) |
+
+Everything else (clipboard history, notifications, media details) is kept in memory only.
+
+## Privacy
+
+Notch Island works entirely on your PC. It sends nothing over the network, has no telemetry and no accounts. The one
+exception is the AI usage tab: it is off by default and only connects to an HTTPS address you enter yourself. See
+[SECURITY.md](SECURITY.md).
+
+## Project layout
+
+```
+src/
+  App.xaml(.cs)      startup, single instance, snapshot mode
+  Island/            the notch window, its motion and its modes
+  Views/             media, notifications, clipboard, control centre, usage
+  Services/          media, audio, brightness, power, Wi-Fi, Bluetooth, notifications, clipboard, system popups
+  Interop/           Win32 and Core Audio bindings (Wi-Fi profiles, sound outputs, Bluetooth audio)
+  Core/              settings, springs, icons, logging
+  Themes/            dark and light styles
+```
+
+## License
+
+[MIT](LICENSE) © RavanaYogan
