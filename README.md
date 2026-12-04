@@ -7,7 +7,7 @@ control centre. Volume, brightness, charging and headphone changes show up as sm
 This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
 It is written from scratch in C# and WPF.
 
-> Version 1.1.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
+> Version 2.0.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
 
 ## Features
 
@@ -95,7 +95,7 @@ Each choice is shown as a picture to click and is saved at once:
 
 ## Install
 
-1. Download `NotchIsland-v1.1.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
+1. Download `NotchIsland-v2.0.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
 2. Extract it anywhere, for example `%LOCALAPPDATA%\Programs\NotchIsland`.
 3. Run `NotchIsland.exe`. No .NET install is needed.
 
