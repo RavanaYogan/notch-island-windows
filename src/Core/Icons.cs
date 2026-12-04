@@ -73,6 +73,8 @@ public static class Icons
     public const string Globe = "\uE774";
     public const string Home = "\uE80F";
     public const string Edit = "\uE70F";
+    public const string Palette = "\uE790";
+    public const string TaskView = "\uE7C4";
     public const string RepeatOne = "\uE8ED";
     public const string Desktop = "";
     public const string File = "";

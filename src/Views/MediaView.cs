@@ -17,8 +17,9 @@ using NotchIsland.Views.Media;
 
 namespace NotchIsland.Views;
 
-// The media card of the open notch: cover, title and artist, a flowing dotted progress line, transport controls, volume and
-// a tab per player. It is always dark, with the cover blurred behind it.
+// The media card of the open notch: cover, title and artist, the progress line in the look picked in Appearance,
+// transport controls, volume and a tab per player. It is always dark, with the cover blurred behind it unless the
+// plain background is picked.
 public sealed class MediaView : Grid, IPanelView, IDisposable
 {
     const double CoverSize = 72;
@@ -195,7 +196,15 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         {
             if (key.StartsWith("equalizer"))
                 ApplyEqualizerLook();
+            if (key == "progressStyle")
+                _progress.Look = _host.Settings.GetString("progressStyle");
+            if (key == "mediaBackdrop")
+            {
+                _coverShownOnce = false;
+                Sync();
+            }
         };
+        _progress.Look = _host.Settings.GetString("progressStyle");
         ApplyEqualizerLook();
         SyncVolume();
         Sync();
@@ -265,6 +274,7 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _loopGlyph.Opacity = looping ? 1 : 0.6;
         _loop.Background = looping ? new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)) : Brushes.Transparent;
         _progress.Tint = tint;
+        _progress.Seed = has ? track.Title + track.Artist : "";
         _progress.CanSeek = has && track.CanSeek;
         _progress.IsPlaying = has && track.IsPlaying && _active;
         _cardEqualizer.Tint = tint;
@@ -348,6 +358,12 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _coverPop.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
         _cover.BeginAnimation(OpacityProperty, new DoubleAnimation(0.3, 1, TimeSpan.FromMilliseconds(260)));
 
+        if (_host.Settings.GetString("mediaBackdrop") == "plain")
+        {
+            _backdrop.Visibility = Visibility.Collapsed;
+            _backdropImage.Source = null;
+            return;
+        }
         _backdropImage.Source = cover;
         double brightness = Math.Min(0.6, 0.3 / Math.Max(track.CoverLuminance, 0.01));
         _backdropShade.Opacity = Math.Max(0.4, 1 - brightness);

@@ -49,6 +49,14 @@ public sealed class NotchSettings
     {
         ["accent"] = "blue",
         ["panelStyle"] = "system",
+        // Appearance: a notch hanging from the screen's top edge, or an island floating just under it.
+        ["shape"] = "notch",
+        // How the music card draws how far the song has played.
+        ["progressStyle"] = "wave",
+        // Behind the music card: the cover's colours, or the plain surface.
+        ["mediaBackdrop"] = "cover",
+        // What plays beside the artwork on the closed media pill.
+        ["pillVisualizer"] = "pixels",
         ["pillSize"] = "medium",
         ["panelWidth"] = "standard",
         ["clock24h"] = false,
@@ -85,6 +93,10 @@ public sealed class NotchSettings
     {
         ["accent"] = AccentOrder,
         ["panelStyle"] = new[] { "system", "dark", "light" },
+        ["shape"] = new[] { "notch", "island" },
+        ["progressStyle"] = new[] { "wave", "pixels", "comet", "shape", "simple", "hearts", "dots" },
+        ["mediaBackdrop"] = new[] { "cover", "plain" },
+        ["pillVisualizer"] = new[] { "pixels", "bars" },
         ["pillSize"] = PillWidths.Keys.ToArray(),
         ["panelWidth"] = PanelWidths.Keys.ToArray(),
         ["particleAmount"] = ParticleAmounts.Keys.ToArray(),
