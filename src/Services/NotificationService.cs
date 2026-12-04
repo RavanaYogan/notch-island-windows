@@ -39,6 +39,7 @@ public sealed class NotificationService : IDisposable
     readonly HashSet<uint> _unread = new();
     bool _first = true;
     bool _reading;
+    int _startAttempts;
 
     public NotificationService(Dispatcher ui)
     {
@@ -66,6 +67,9 @@ public sealed class NotificationService : IDisposable
         {
             Log.Warn($"opening the notification listener failed: {e.Message}");
             Access = NotificationAccess.Unavailable;
+            // Right after sign-in the notification service may not be up yet; it is asked again shortly.
+            if (++_startAttempts < 12)
+                _ = Task.Delay(5000).ContinueWith(_ => _ui.BeginInvoke(Start));
         }
         Changed?.Invoke();
         if (Access != NotificationAccess.Allowed)

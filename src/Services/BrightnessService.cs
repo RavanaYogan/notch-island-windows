@@ -18,6 +18,8 @@ public sealed class BrightnessService : IDisposable
     public bool IsAvailable { get; private set; }
     public double Level { get; private set; }
 
+    int _startAttempts;
+
     public void Start()
     {
         try
@@ -25,7 +27,12 @@ public sealed class BrightnessService : IDisposable
             using var searcher = new ManagementObjectSearcher(Scope, "SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE");
             var monitor = searcher.Get().Cast<ManagementObject>().FirstOrDefault();
             if (monitor == null)
+            {
+                // Desktop monitors have no brightness here; a laptop panel may not be listed yet right after
+                // sign-in, so it is looked for again a few times.
+                RetryLater();
                 return;
+            }
             Level = Convert.ToByte(monitor["CurrentBrightness"]) / 100.0;
             IsAvailable = true;
             _watcher = new ManagementEventWatcher(new ManagementScope(Scope), new EventQuery("SELECT * FROM WmiMonitorBrightnessEvent"));
@@ -48,7 +55,14 @@ public sealed class BrightnessService : IDisposable
             // Desktop monitors without a built-in panel have no brightness through WMI.
             Log.Warn($"watching brightness failed: {e.Message}");
             IsAvailable = false;
+            RetryLater();
         }
+    }
+
+    void RetryLater()
+    {
+        if (++_startAttempts < 6)
+            _ = System.Threading.Tasks.Task.Delay(5000).ContinueWith(_ => Start());
     }
 
     int _pending = -1;

@@ -105,9 +105,22 @@ public sealed class MediaService : IDisposable
     // Raised on the UI thread.
     public event Action Changed;
 
+    int _connectAttempts;
+
     public void Start() => Post(async () =>
     {
-        _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+        try
+        {
+            _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        catch (Exception e)
+        {
+            // Right after sign-in the media service may not be up yet; it is asked again shortly.
+            Log.Warn($"opening the media controls failed: {e.Message}");
+            if (++_connectAttempts < 12)
+                _ = Task.Delay(5000).ContinueWith(_ => Start());
+            return;
+        }
         _manager.SessionsChanged += (_, _) => Post(SyncSessions);
         _manager.CurrentSessionChanged += (_, _) => Post(Publish);
         await SyncSessions();
