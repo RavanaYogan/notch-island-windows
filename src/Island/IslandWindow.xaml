@@ -46,7 +46,7 @@
 
             <!-- Closed pill: the time -->
             <Grid x:Name="CompactLayer" Height="32" VerticalAlignment="Top">
-                <TextBlock x:Name="CompactTime" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <TextBlock x:Name="CompactTime" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
                            Typography.NumeralAlignment="Tabular"/>
             </Grid>
 
