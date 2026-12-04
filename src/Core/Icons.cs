@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,6 +11,7 @@ namespace NotchIsland.Core;
 public static class Icons
 {
     public const string Music = "";
+    public const string Calendar = "";
     public const string Timer = "";
     public const string Clipboard = "";
     public const string Play = "";
@@ -67,6 +69,8 @@ public static class Icons
     public const string Leaf = "";
     public const string Speed = "";
     public const string Balance = "";
+    public const string Repeat = "\uE8EE";
+    public const string RepeatOne = "\uE8ED";
     public const string Desktop = "";
     public const string File = "";
 
@@ -83,6 +87,10 @@ public static class Icons
     public static readonly Geometry Notifications = Freeze(Geometry.Parse(
         "M8,1 A1,1 0 0 0 7,2 V2.1 A4.5,4.5 0 0 0 3.5,6.5 V10 L2,12 V13 H14 V12 L12.5,10 V6.5 A4.5,4.5 0 0 0 9,2.1 V2 " +
         "A1,1 0 0 0 8,1 Z M6,14 A2,2 0 0 0 10,14 Z"));
+    // A four-point sparkle, the usual mark for AI features.
+    public static readonly Geometry Sparkle = Freeze(Geometry.Parse(
+        "M8,0 C8.6,4.6 11.4,7.4 16,8 C11.4,8.6 8.6,11.4 8,16 C7.4,11.4 4.6,8.6 0,8 C4.6,7.4 7.4,4.6 8,0 Z"));
+
     public static readonly Geometry Shelf = Freeze(Geometry.Parse(
         "M7,1 H9 V5 H11.5 L8,8.5 L4.5,5 H7 Z M1,9.5 H5 L6,11.5 H10 L11,9.5 H15 V14 A1,1 0 0 1 14,15 H2 A1,1 0 0 1 1,14 Z"));
 
@@ -126,6 +134,41 @@ public static class Icons
             RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Control), 1),
         });
         return path;
+    }
+
+    // An app icon inside a bordered circle: every app gets the same round badge whatever its own icon looks like.
+    // The icon sits well inside so its corners never touch the ring. Without an icon the fallback sits there instead.
+    public static Border AppTile(ImageSource image, double size, FrameworkElement fallback = null)
+    {
+        double radius = size / 2;
+        double inset = Math.Round(size * 0.21);
+        FrameworkElement content;
+        if (image != null)
+        {
+            var picture = new Image { Source = image, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+            content = picture;
+        }
+        else
+        {
+            content = fallback ?? Glyph(Info, size * 0.45);
+        }
+        content.HorizontalAlignment = HorizontalAlignment.Center;
+        content.VerticalAlignment = VerticalAlignment.Center;
+        var tile = new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(radius),
+            Padding = new Thickness(inset),
+            Child = content,
+            ClipToBounds = true,
+        };
+        tile.SetResourceReference(Border.BackgroundProperty, "Fill2");
+        // A thin ring keeps the circle visible even on icons with their own dark background.
+        tile.BorderThickness = new Thickness(1.2);
+        tile.SetResourceReference(Border.BorderBrushProperty, "TileBorder");
+        return tile;
     }
 
     public static Brush BrushOf(string hex)

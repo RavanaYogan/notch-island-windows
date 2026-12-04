@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -14,44 +13,55 @@ using System.Windows.Threading;
 using NotchIsland.Core;
 using NotchIsland.Interop;
 using NotchIsland.Services;
+using NotchIsland.Services.Media;
 using NotchIsland.Views;
+using NotchIsland.Views.Live;
+using NotchIsland.Views.Media;
 
 namespace NotchIsland.Island;
 
-// The notch: a black pill at the top centre of the primary screen that shows the time, grows for alerts and live
-// activities, and opens into a panel on hover. Every frame of its motion comes from springs: the island's width,
-// height and corners, the light/dark body colour and each content layer's fade.
+// The notch: a black pill at the top centre of the primary screen. It shows the time, turns into a wider media pill
+// while something plays, grows for alerts and live activities, and opens into a panel on hover.
+//
+// Motion, after a phone's dynamic island: the island's width and height ride a lively spring when growing and a
+// calmer one when shrinking; corners and the content crossfade ride a softer spring. On every change the old content
+// shrinks, blurs and fades within the first third of the crossfade while the new content comes in from slightly
+// small and blurred, sharpens and pops to full size with a small bounce, drifting down into place.
 public partial class IslandWindow : Window, IIslandHost
 {
-    enum Mode { Compact, Slim, Alert, Activity, Expanded }
+    enum Mode { Compact, Slim, Media, Event, Alert, Activity, Expanded }
 
     const double PillHeight = 32;
-    const double PillPadding = 16;
-    const double EqualizerGap = 10;
+    const double MediaPillHeight = 34;
+    const double MediaPillMinWidth = 250;
+    const double MediaPillMaxWidth = 400;
     const double AlertWidth = 420;
     const double AlertHeight = 60;
-    const double ActivityWidth = 340;
+    const double ActivityWidth = 300;
     const double ActivityBarWidth = 110;
     const double CompactRadius = 14;
+    const double MediaRadius = 16;
     const double OpenRadius = 26;
     const double CompactEar = 8;
     const double OpenEar = 14;
     const double SlimHeight = 6;
     const double CompactWindowHeight = 96;
-    const double MenuWidth = 386;
-    const double DropMargin = 40;
+    const double DriftPixels = 9;
+    const double OutgoingShare = 0.3;
+    const double ContentScaleFrom = 0.86;
+    const double ContentBlur = 10;
     const int ExpandDelayMs = 150;
     const int CollapseDelayMs = 350;
-    const int StatsIntervalSeconds = 2;
-    const double RevealProgress = 0.55;
-    static readonly string[] MediaSettingKeys = { "lyrics", "particles", "particleAmount", "particleSpeed", "equalizer", "equalizerStyle", "equalizerSize", "equalizerSpeed" };
+    const int MediaGraceMs = 4000;
 
     sealed class Layer
     {
         public FrameworkElement Element;
-        public Spring Opacity = new(0);
-        public bool PendingReveal;
+        public bool Incoming;
+        public double StartOpacity;
         public TranslateTransform Shift = new();
+        public ScaleTransform Scale = new();
+        public System.Windows.Media.Effects.BlurEffect Blur = new() { RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
     }
 
     readonly NotchSettings _settings;
@@ -60,87 +70,117 @@ public partial class IslandWindow : Window, IIslandHost
     readonly Spring _radius = new(CompactRadius);
     readonly Spring _ear = new(CompactEar);
     readonly Spring _light = new(0);
+    readonly Spring _crossfade = new(1);
+    readonly Spring _contentPop = new(1);
+    readonly Spring _panelFade = new(1);
+    readonly Spring _pillBackdrop = new(0);
     readonly Dictionary<Mode, Layer> _layers = new();
     readonly SolidColorBrush _surfaceBrush = new(Colors.Black);
     readonly ResourceDictionary _darkPanel = new() { Source = new Uri("pack://application:,,,/src/Themes/Dark.xaml") };
     readonly ResourceDictionary _lightPanel = new() { Source = new Uri("pack://application:,,,/src/Themes/Light.xaml") };
 
     Mode _mode = Mode.Compact;
-    double _fromWidth, _fromHeight;
     bool _animating;
     TimeSpan _lastFrame;
     bool _isTall;
     bool _hovering;
-    bool _hasAlert, _hasActivity;
+    // Opened from the keyboard: stays open without the pointer.
+    bool _pinned;
+    bool _hasAlert, _hasActivity, _hasEvent;
+    double _eventWidth, _eventHeight;
     bool _isLightPanel;
     IntPtr _hwnd;
     IntPtr _previousForeground;
     double _dpiScale = 1;
 
-    // Timers
     readonly DispatcherTimer _hoverTimer = new();
     readonly DispatcherTimer _alertTimer = new();
     readonly DispatcherTimer _activityTimer = new();
-    readonly DispatcherTimer _statsTimer = new() { Interval = TimeSpan.FromSeconds(StatsIntervalSeconds) };
+    readonly DispatcherTimer _eventTimer = new();
     readonly DispatcherTimer _clockTimer = new();
-    readonly DispatcherTimer _dragWatch = new() { Interval = TimeSpan.FromMilliseconds(60) };
-    readonly DispatcherTimer _dragLeaveTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
-    readonly DispatcherTimer _resetArmTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    readonly DispatcherTimer _mediaGrace = new() { Interval = TimeSpan.FromMilliseconds(MediaGraceMs) };
+    // Checks the cursor while the notch is hovered or open: a mouse leave the window never hears about (a fast flick,
+    // a popup or tooltip in the way, another window taking the mouse) must not leave the panel stuck open.
+    readonly DispatcherTimer _hoverGuard = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
-    // Services
     ScreenWatcher _screen;
-    readonly NotificationFeed _feed = new();
-    readonly BatteryWatch _battery = new();
-    readonly BluetoothWatch _bluetooth = new();
-    readonly TransferWatch _transfers = new();
-    readonly LevelWatch _levels = new();
-    readonly TimerClock _timerClock = new();
-    BatteryReading _lastBattery;
-    DateTime _bluetoothQuietUntil = DateTime.Now.AddSeconds(5);
+    readonly MediaService _media;
+    readonly AudioService _audio = AudioService.Default;
+    readonly BrightnessService _brightness = new();
+    SystemOsd _systemOsd;
+    readonly PowerService _power;
+    readonly BluetoothAudioService _bluetooth;
+    DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
+    bool _mediaPillWanted;
+    object _pillCoverSource;
+    string _pillTitleText;
+    double _mediaPillWidth = MediaPillMinWidth;
 
-    // Screens and menus
-    HomeView _home;
-    MediaView _media;
-    TimerView _timerView;
-    ShelfView _shelf;
-    CustomiseView _customise;
-    readonly List<(ToggleButton Button, FrameworkElement View)> _views = new();
+    // Tabs of the open panel
+    MediaView _mediaView;
+    NotificationsView _notificationsView;
+    ClipboardView _clipboardView;
+    UsageView _usageView;
+    ControlCentreView _controlView;
+    readonly ControlCentreService _controls;
+    readonly UsageService _usage;
+    readonly ClipboardService _clipboard;
+    readonly NotificationService _notifications;
+    readonly System.Windows.Shapes.Ellipse _unreadDot = new()
+    {
+        Width = 8,
+        Height = 8,
+        Fill = StateColors.Critical,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, -3, -3, 0),
+        Visibility = Visibility.Collapsed,
+        IsHitTestVisible = false,
+    };
+    readonly List<(ToggleButton Tab, FrameworkElement View)> _tabs = new();
     FrameworkElement _shownView;
-    ToggleButton _mediaButton, _timerButton, _shelfButton, _customiseButton, _resetButton, _toolsButton;
-    readonly Dictionary<string, (ToggleButton Button, FrameworkElement View)> _tools = new();
-    readonly List<(ToggleButton Button, Border Frame, IHeaderMenu Menu)> _menus = new();
-    IHeaderMenu _openMenu;
+    FrameworkElement _pendingView;
+    readonly EqualizerVisual _pillEqualizer = new();
     readonly LevelBar _activityBar = new(ActivityBarWidth);
-
-    // File drags
-    bool _dropOpen;
-    bool _dragInside;
-    ToggleButton _viewBeforeDrop;
 
     public IslandWindow(NotchSettings settings)
     {
         _settings = settings;
         InitializeComponent();
+        _media = new MediaService(Dispatcher);
+        _notifications = new NotificationService(Dispatcher);
+        _power = new PowerService(Dispatcher);
+        _clipboard = new ClipboardService(Dispatcher);
+        _usage = new UsageService(settings);
+        _controls = new ControlCentreService(Dispatcher);
+        _bluetooth = new BluetoothAudioService(Dispatcher);
         Surface.Fill = _surfaceBrush;
         ExpandedLayer.Resources.MergedDictionaries.Add(_darkPanel);
         ExpandedLayer.Width = NotchSettings.PanelWidths[settings.GetString("panelWidth")];
         ActivityTrackSlot.Content = _activityBar;
+        PillEqualizerSlot.Content = _pillEqualizer;
+        RenderOptions.SetBitmapScalingMode(PillCover, BitmapScalingMode.HighQuality);
 
         _layers[Mode.Compact] = new Layer { Element = CompactLayer };
+        _layers[Mode.Media] = new Layer { Element = MediaPillLayer };
         _layers[Mode.Alert] = new Layer { Element = AlertLayer };
+        _layers[Mode.Event] = new Layer { Element = EventLayer };
         _layers[Mode.Activity] = new Layer { Element = ActivityLayer };
         _layers[Mode.Expanded] = new Layer { Element = ExpandedLayer };
         foreach (var layer in _layers.Values)
         {
             layer.Element.Opacity = 0;
             layer.Element.IsHitTestVisible = false;
-            layer.Element.RenderTransform = layer.Shift;
+            // Scaled from the top centre, where the island hangs from.
+            layer.Element.RenderTransformOrigin = new Point(0.5, 0);
+            layer.Element.RenderTransform = new TransformGroup { Children = { layer.Scale, layer.Shift } };
         }
-        _layers[Mode.Compact].Opacity.Snap(1);
+        _layers[Mode.Compact].Incoming = true;
         CompactLayer.Opacity = 1;
 
-        BuildScreens();
+        BuildTabs();
         WireEvents();
+        ApplyEqualizerLook();
         UpdateClock();
         SourceInitialized += OnSourceInitialized;
         Loaded += (_, _) =>
@@ -172,10 +212,8 @@ public partial class IslandWindow : Window, IIslandHost
         AlertDetail.Visibility = string.IsNullOrEmpty(alert.Detail) ? Visibility.Collapsed : Visibility.Visible;
         _hasAlert = true;
         Restart(_alertTimer, alert.Seconds);
-        if (_mode == Mode.Alert)
-            RevealAgain(Mode.Alert);
-        else if (_mode != Mode.Expanded)
-            SetMode(Mode.Alert);
+        if (_mode != Mode.Expanded)
+            SetMode(Mode.Alert, force: _mode == Mode.Alert);
     }
 
     // A short live activity in the closed pill: it widens a little, the icon pops in, and it goes back after a
@@ -192,6 +230,16 @@ public partial class IslandWindow : Window, IIslandHost
         ActivityTitle.Text = activity.Title;
         ActivityValue.Text = activity.Value;
         ActivityTrackSlot.Visibility = activity.Level.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        // Without a title the level bar takes the whole width: icon, bar, value.
+        bool barOnly = string.IsNullOrEmpty(activity.Title);
+        ActivityTitle.Visibility = barOnly ? Visibility.Collapsed : Visibility.Visible;
+        double layerWidth = ActivityWidthNow;
+        ActivityLayer.Width = layerWidth;
+        _activityBar.Width = barOnly ? layerWidth - 36 - 28 - 44 - 20 : ActivityBarWidth;
+        if (barOnly)
+            _activityBar.Background = new SolidColorBrush(Color.FromArgb(64, 255, 255, 255));
+        else
+            _activityBar.SetResourceReference(BackgroundProperty, "Track");
         if (activity.Level is double level)
         {
             _activityBar.SetFillBrush(activity.LevelBrush);
@@ -206,11 +254,30 @@ public partial class IslandWindow : Window, IIslandHost
         }
     }
 
-    public void CloseMenus() => CloseMenus(immediate: false);
+    // A one-off event with its own content and size (charger, headphones). It replaces whatever event shows.
+    public void ShowEvent(FrameworkElement content, double width, double height, double seconds)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ShowEvent(content, width, height, seconds));
+            return;
+        }
+        EventSlot.Content = content;
+        EventLayer.Width = width;
+        EventLayer.Height = height;
+        _eventWidth = width;
+        _eventHeight = height;
+        _hasEvent = true;
+        Restart(_eventTimer, seconds);
+        if (_mode != Mode.Expanded)
+            SetMode(Mode.Event, force: true);
+    }
+
+    public void CloseMenus() { }
 
     public void Collapse()
     {
-        CloseMenus(immediate: true);
+        _pinned = false;
         _hovering = false;
         _hoverTimer.Stop();
         SetMode(RestingMode());
@@ -244,11 +311,23 @@ public partial class IslandWindow : Window, IIslandHost
         style &= ~Native.WS_EX_APPWINDOW;
         Native.SetWindowLong(_hwnd, Native.GWL_EXSTYLE, style);
         HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+        Native.AddClipboardFormatListener(_hwnd);
+        // The notch's level pills replace the machine's own volume and brightness popups while it is on screen.
+        _systemOsd = new SystemOsd(_audio);
+        _systemOsd.QuickSettingsRequested += () => Dispatcher.BeginInvoke(ToggleControlCentre);
+        IsVisibleChanged += (_, _) => SyncSystemOsd();
+        SyncSystemOsd();
 
         _screen = new ScreenWatcher(_hwnd);
         _screen.Changed += OnScreenChanged;
         _screen.ThemeChanged += SyncPanelStyle;
         _screen.ForegroundChanged += KeepOnTop;
+        // Picking another window closes a control centre opened from the keyboard, like Windows' own.
+        _screen.ForegroundChanged += () =>
+        {
+            if (_pinned && Native.GetForegroundWindow() != _hwnd)
+                Collapse();
+        };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(Place);
     }
 
@@ -259,6 +338,8 @@ public partial class IslandWindow : Window, IIslandHost
             handled = true;
             return new IntPtr(Native.MA_NOACTIVATE);
         }
+        if (msg == Native.WM_CLIPBOARDUPDATE)
+            _clipboard.OnClipboardUpdate();
         if (msg == Native.WM_DPICHANGED || msg == Native.WM_DISPLAYCHANGE)
             Dispatcher.BeginInvoke(Place);
         return IntPtr.Zero;
@@ -317,143 +398,73 @@ public partial class IslandWindow : Window, IIslandHost
     {
         bool hide = _screen.IsFullscreen && _mode != Mode.Expanded;
         if (hide && IsVisible)
-        {
-            CloseMenus(immediate: true);
             Hide();
-        }
         else if (!hide && !IsVisible)
         {
             Show();
             KeepOnTop();
         }
-        if (_mode is Mode.Compact or Mode.Slim)
+        if (_mode is Mode.Compact or Mode.Slim or Mode.Media)
             SetMode(RestingMode());
     }
 
-    // ---------------------------------------------------------------- Screens, header and services
+    // ---------------------------------------------------------------- Tabs and services
 
-    void BuildScreens()
+    void BuildTabs()
     {
-        _home = new HomeView(this, _feed);
-        _media = new MediaView(this);
-        _timerView = new TimerView(_timerClock);
-        _shelf = new ShelfView(this);
-        _customise = new CustomiseView(_settings);
-        _tools["web"] = (HiddenToggle(), new WebPanelView(this));
-        _tools["terminal"] = (HiddenToggle(), new TerminalView(this));
-        _tools["github"] = (HiddenToggle(), new GitHubView(this));
-        _tools["phone"] = (HiddenToggle(), new PhoneView(this, _feed));
-        var toolsMenu = new ToolsMenu();
-        toolsMenu.ToolPicked += id =>
+        _mediaView = new MediaView(this, _media);
+        _notificationsView = new NotificationsView(this, _notifications);
+        _clipboardView = new ClipboardView(_clipboard);
+        BackdropHost.Children.Add(_mediaView.Backdrop);
+
+        // Notifications sit at the left end, the music next to them; the media tab is still the one shown first.
+        var bell = new Grid { Children = { Icons.PathIcon(Icons.Notifications, 16), _unreadDot } };
+        AddTab("Notifications", bell, _notificationsView);
+        AddTab("Media", Icons.Glyph(Icons.Music, 15), _mediaView);
+        AddTab("Clipboard", Icons.Glyph(Icons.Clipboard, 15), _clipboardView);
+        // The usage tab only exists once its sign-in and address are set in the settings file.
+        if (_usage.IsConfigured)
         {
-            CloseMenus(immediate: true);
-            _tools[id].Button.IsChecked = true;
-        };
-
-        BackdropHost.Children.Add(_media.Backdrop);
-        EqualizerSlot.Content = _media.PillEqualizer;
-
-        _mediaButton = HeaderToggle("Media", Icons.Glyph(Icons.Music, 15));
-        _timerButton = HeaderToggle("Timer", Icons.Glyph(Icons.Timer, 15));
-        _shelfButton = HeaderToggle("Shelf", Icons.PathIcon(Icons.Shelf, 16));
-        _customiseButton = HeaderToggle("Customise", Icons.PathIcon(Icons.Customise, 16));
-        _resetButton = HeaderToggle("Reset settings", Icons.Glyph(Icons.Reset, 14));
-        _resetButton.Visibility = Visibility.Collapsed;
-        _shelfButton.Visibility = Visibility.Collapsed;
-
-        var bell = AddMenu("Notifications", Icons.PathIcon(Icons.Notifications, 16), new NotificationMenu(this, _feed));
-        HeaderButtons.Children.Add(bell);
-        HeaderButtons.Children.Add(_mediaButton);
-        HeaderButtons.Children.Add(_timerButton);
-        HeaderButtons.Children.Add(_shelfButton);
-        HeaderButtons.Children.Add(AddMenu("Clipboard", Icons.Glyph(Icons.Clipboard, 15), new ClipboardMenu(this)));
-        _toolsButton = AddMenu("Tools", Icons.Glyph("\uE80A", 14), toolsMenu);
-        HeaderButtons.Children.Add(_toolsButton);
-        HeaderButtons.Children.Add(_resetButton);
-        HeaderButtons.Children.Add(_customiseButton);
-        HeaderButtons.Children.Add(AddMenu("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), new ControlCentreMenu(this)));
-        for (int i = 1; i < HeaderButtons.Children.Count; i++)
-            ((FrameworkElement)HeaderButtons.Children[i]).Margin = new Thickness(12, 0, 0, 0);
-
-        _views.Add((_mediaButton, _media));
-        _views.Add((_timerButton, _timerView));
-        _views.Add((_shelfButton, _shelf));
-        _views.Add((_customiseButton, _customise));
-        foreach (var tool in _tools.Values)
-            _views.Add(tool);
-
-        BodyHost.Children.Add(_home);
-        _shownView = _home;
-        foreach (var (button, view) in _views)
-        {
-            view.Visibility = Visibility.Collapsed;
-            view.RenderTransform = new TranslateTransform();
-            BodyHost.Children.Add(view);
-            button.Checked += (_, _) =>
-            {
-                foreach (var (other, _) in _views)
-                {
-                    if (other != button)
-                        other.IsChecked = false;
-                }
-                SyncView();
-            };
-            button.Unchecked += (_, _) => SyncView();
+            _usageView = new UsageView(_usage);
+            AddTab("AI usage", Icons.PathIcon(Icons.Sparkle, 15), _usageView);
+            // Usage wears its own warm orange when picked, like its rings.
+            _tabs[^1].Tab.Resources["Accent"] = Icons.BrushOf("#D97757");
         }
-        _home.RenderTransform = new TranslateTransform();
-
-        HomeButton.Click += (_, _) =>
-        {
-            foreach (var (button, _) in _views)
-                button.IsChecked = false;
-        };
-        _resetButton.Click += (_, _) => OnResetClicked();
-        _resetArmTimer.Tick += (_, _) =>
-        {
-            _resetArmTimer.Stop();
-            _resetButton.Tag = null;
-        };
+        _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power, _bluetooth);
+        AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
+        _tabs.First(t => t.View == _mediaView).Tab.IsChecked = true;
+        _shownView = _mediaView;
+        _mediaView.Visibility = Visibility.Visible;
+        _mediaView.Opacity = 1;
     }
 
-    static ToggleButton HiddenToggle() => new();
-
-    ToggleButton HeaderToggle(string name, FrameworkElement icon) => new()
+    // Tabs are round icon buttons; the shown one wears the accent.
+    void AddTab(string name, FrameworkElement icon, FrameworkElement view)
     {
-        Style = (Style)FindResource("HeaderButton"),
-        Content = icon,
-        ToolTip = name,
-    };
-
-    ToggleButton AddMenu(string name, FrameworkElement icon, UserControl content)
-    {
-        var button = HeaderToggle(name, icon);
-        var frame = new Border
+        var tab = new ToggleButton
         {
-            Width = MenuWidth,
-            Background = Brushes.Black,
-            BorderBrush = Icons.BrushOf("#2c2c2e"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(22),
-            Padding = new Thickness(12),
-            Child = content,
-            Visibility = Visibility.Collapsed,
-            RenderTransformOrigin = new Point(1, 0),
-            RenderTransform = new ScaleTransform(1, 1),
+            Style = (Style)FindResource("HeaderButton"),
+            Content = icon,
+            ToolTip = name,
+            Margin = new Thickness(_tabs.Count == 0 ? 0 : 10, 0, 0, 0),
         };
-        MenuLayer.Children.Add(frame);
-        var menu = (IHeaderMenu)content;
-        _menus.Add((button, frame, menu));
-        // The button never stays "checked" (that is the accent look of open views); an open menu shows as pressed.
-        button.Click += (_, _) =>
+        // A tab cannot be unchecked by clicking it again; picking another one switches.
+        tab.Click += (_, _) =>
         {
-            button.IsChecked = false;
-            if (_openMenu == menu)
-                CloseMenus(immediate: false);
-            else
-                OpenMenu(menu);
-            SyncToolsButton();
+            tab.IsChecked = true;
+            foreach (var (other, _) in _tabs)
+            {
+                if (other != tab)
+                    other.IsChecked = false;
+            }
+            ShowTab(view);
         };
-        return button;
+        TabStrip.Children.Add(tab);
+        view.Visibility = Visibility.Collapsed;
+        view.Opacity = 0;
+        view.RenderTransform = new TranslateTransform();
+        BodyHost.Children.Add(view);
+        _tabs.Add((tab, view));
     }
 
     void WireEvents()
@@ -465,11 +476,19 @@ public partial class IslandWindow : Window, IIslandHost
             _hoverTimer.Stop();
             Decide();
         };
+        _hoverGuard.Tick += (_, _) => GuardHover();
         _alertTimer.Tick += (_, _) =>
         {
             _alertTimer.Stop();
             _hasAlert = false;
             if (_mode == Mode.Alert)
+                SetMode(RestingMode());
+        };
+        _eventTimer.Tick += (_, _) =>
+        {
+            _eventTimer.Stop();
+            _hasEvent = false;
+            if (_mode == Mode.Event)
                 SetMode(RestingMode());
         };
         _activityTimer.Tick += (_, _) =>
@@ -479,73 +498,47 @@ public partial class IslandWindow : Window, IIslandHost
             if (_mode == Mode.Activity)
                 SetMode(RestingMode());
         };
-        _statsTimer.Tick += (_, _) => _home.UpdateStats();
         _clockTimer.Tick += (_, _) => UpdateClock();
-
-        CompactBox.SizeChanged += (_, _) => OnCompactContentChanged();
-        LiveChip.SizeChanged += (_, _) => OnCompactContentChanged();
-        if (_media.PillEqualizer is FrameworkElement equalizer)
+        _mediaGrace.Tick += (_, _) =>
         {
-            equalizer.SizeChanged += (_, _) => OnCompactContentChanged();
-            equalizer.IsVisibleChanged += (_, _) => OnCompactContentChanged();
-        }
-        LiveChip.IsVisibleChanged += (_, _) => OnCompactContentChanged();
+            _mediaGrace.Stop();
+            _mediaPillWanted = false;
+            if (_mode is Mode.Media)
+                SetMode(RestingMode());
+        };
         ExpandedLayer.SizeChanged += (_, _) =>
         {
             if (_mode == Mode.Expanded)
                 Retarget();
         };
-
-        Stage.PreviewMouseDown += OnStagePreviewMouseDown;
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape && _openMenu != null)
-            {
-                CloseMenus(immediate: false);
-                e.Handled = true;
-            }
-        };
         Deactivated += (_, _) => SetNoActivate(true);
 
         _settings.Changed += OnSettingChanged;
-
-        _feed.Changed += () => Dispatcher.BeginInvoke(SyncNotifications);
-        _feed.Arrived += item => Dispatcher.BeginInvoke(() => OnNotificationArrived(item));
-        _battery.Changed += reading => Dispatcher.BeginInvoke(() => OnBatteryChanged(reading));
-        _bluetooth.Changed += () => Dispatcher.BeginInvoke(() => _home.SetBluetoothDevices(_bluetooth.Connected));
-        _bluetooth.DeviceConnected += device => Dispatcher.BeginInvoke(() => OnBluetoothConnected(device));
-        _transfers.Changed += () => Dispatcher.BeginInvoke(() =>
+        _media.Changed += OnMediaChanged;
+        _notifications.Changed += () => _unreadDot.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _notifications.Arrived += OnNotificationArrived;
+        _audio.Changed += own => Dispatcher.BeginInvoke(() => OnVolumeChanged(own));
+        _brightness.Changed += level => Dispatcher.BeginInvoke(() => OnBrightnessChanged(level));
+        _power.PluggedChanged += plugged =>
         {
-            _home.SetTransfers(_transfers.Transfers);
-            SyncLiveChip();
-        });
-        _transfers.Finished += name => Dispatcher.BeginInvoke(() => ShowAlert(new AlertInfo(
-            Icons.Download, "Download complete", name, 4, StateColors.Idle)));
-        _levels.LevelChanged += reading => Dispatcher.BeginInvoke(() => OnLevelChanged(reading));
-        _timerClock.Changed += () => Dispatcher.BeginInvoke(SyncLiveChip);
-        _timerClock.Finished += (title, detail) => Dispatcher.BeginInvoke(() => OnTimerFinished(title, detail));
-        _shelf.ItemsChanged += () => Dispatcher.BeginInvoke(SyncShelfButton);
-        _shelf.Copied += count => Dispatcher.BeginInvoke(() => ShowActivity(new ActivityInfo(
-            Icons.Copy, $"{(count == 1 ? "File" : $"{count} files")} copied, paste anywhere", Seconds: 2.5)));
-
-        DragEnter += OnDragEnter;
-        DragOver += OnDragOver;
-        DragLeave += (_, _) => _dragLeaveTimer.Start();
-        Drop += OnDrop;
-        _dragLeaveTimer.Tick += (_, _) =>
-        {
-            _dragLeaveTimer.Stop();
-            _dragInside = false;
-            CloseDrop();
+            if (_settings.GetBool("alerts") && IsVisible)
+                ShowEvent(LiveEvents.Charging(plugged, _power.Level), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3);
         };
-        _dragWatch.Tick += (_, _) => WatchDrag();
-        _dragWatch.Start();
+        _bluetooth.Connected += device =>
+        {
+            if (_settings.GetBool("alerts") && IsVisible)
+                ShowEvent(LiveEvents.DeviceConnected(device.Name, device.Battery), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4);
+        };
     }
 
-    // Services start once the window exists, so their first events find the screens ready.
-    public void StartServices()
+    // Services start once the window exists, so their first events find everything ready.
+    // A snapshot render works offline: the usage check, the only call that leaves the machine, is not started.
+    public void StartServices(bool snapshot = false)
     {
-        foreach (var start in new Action[] { _feed.Start, _battery.Start, _bluetooth.Start, _transfers.Start, _levels.Start })
+        var starts = new List<Action> { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _controls.Start };
+        if (!snapshot)
+            starts.Add(_usage.Start);
+        foreach (var start in starts)
         {
             try
             {
@@ -556,12 +549,41 @@ public partial class IslandWindow : Window, IIslandHost
                 Log.Warn($"starting a service failed: {e.Message}");
             }
         }
-        _home.SetBattery(_battery.Current);
-        _lastBattery = _battery.Current;
-        _home.SetBluetoothDevices(_bluetooth.Connected);
-        _home.SetTransfers(_transfers.Transfers);
-        SyncNotifications();
-        SyncLiveChip();
+        StartDemo();
+    }
+
+    // NOTCH_ISLAND_DEMO=1 plays the live events once after start, for checking their animations.
+    void StartDemo()
+    {
+        if (Environment.GetEnvironmentVariable("NOTCH_ISLAND_DEMO") != "1")
+            return;
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap(320, 180, 96, 96, PixelFormats.Pbgra32);
+        var drawing = new DrawingVisual();
+        using (var dc = drawing.RenderOpen())
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0xff, 0x6b, 0x3d), Color.FromRgb(0x5b, 0x2a, 0xd6), 30), null, new Rect(0, 0, 320, 180));
+        picture.Render(drawing);
+        picture.Freeze();
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Files, Files = new[] { @"C:\Users\Public\report.pdf", @"C:\Users\Public\notes.txt" }, Text = "report.pdf", Time = DateTime.Now.AddMinutes(-42) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Image, Image = picture, Full = picture, Text = "320 × 180", SourceApp = "Snipping Tool", Time = DateTime.Now.AddMinutes(-9) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Link, Text = "https://github.com/RavanaYogan/notch-island", SourceApp = "Brave", Time = DateTime.Now.AddMinutes(-3) });
+        _clipboard.AddSample(new ClipItem { Kind = ClipKind.Text, Text = "Meet at the station at 7, bring the tickets and the charger.", SourceApp = "Notepad", Time = DateTime.Now });
+        var steps = new (double Seconds, Action Show)[]
+        {
+            (3, () => ShowEvent(LiveEvents.Charging(true, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
+            (8, () => ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4)),
+            (14, () => ShowEvent(LiveEvents.Charging(false, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
+            (19, () => ShowEvent(LiveEvents.Notification("WhatsApp", null, "Ravana", "Are you coming tonight?"), LiveEvents.NotificationWidth, LiveEvents.NotificationHeight, 5)),
+        };
+        foreach (var (seconds, show) in steps)
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                show();
+            };
+            timer.Start();
+        }
     }
 
     // ---------------------------------------------------------------- Modes and motion
@@ -570,8 +592,12 @@ public partial class IslandWindow : Window, IIslandHost
     {
         if (_hasActivity)
             return Mode.Activity;
+        if (_hasEvent)
+            return Mode.Event;
         if (_hasAlert)
             return Mode.Alert;
+        if (_mediaPillWanted && _media.Current != null || _mediaGrace.IsEnabled)
+            return Mode.Media;
         bool slim = _settings.GetBool("slimOverMaximized") && _screen != null && _screen.IsMaximizedUnder;
         return slim ? Mode.Slim : Mode.Compact;
     }
@@ -582,53 +608,91 @@ public partial class IslandWindow : Window, IIslandHost
         _hoverTimer.Stop();
         _hoverTimer.Interval = TimeSpan.FromMilliseconds(hovering ? ExpandDelayMs : CollapseDelayMs);
         _hoverTimer.Start();
+        if (hovering)
+            _hoverGuard.Start();
     }
 
-    void Decide()
+    // Is the cursor over the notch shape as drawn now, with a little slack around it?
+    bool CursorOverNotch()
     {
-        bool keepOpen = _hovering || _dropOpen || _openMenu != null;
-        SetMode(keepOpen ? Mode.Expanded : RestingMode());
+        if (!IsVisible || PresentationSource.FromVisual(Stage) == null || !Native.GetCursorPos(out var cursor))
+            return false;
+        var point = Stage.PointFromScreen(new Point(cursor.X, cursor.Y));
+        double stageWidth = Stage.ActualWidth > 0 ? Stage.ActualWidth : Width;
+        double half = Math.Max(_width.Value, _width.Target) / 2 + Math.Max(0, _ear.Value) + 8;
+        double height = Math.Max(_height.Value, _height.Target) + 8;
+        return Math.Abs(point.X - stageWidth / 2) <= half && point.Y >= -4 && point.Y <= height;
     }
 
-    Layer LayerOf(Mode mode) => _layers[mode == Mode.Slim ? Mode.Compact : mode];
-
-    void SetMode(Mode mode)
+    void GuardHover()
     {
-        if (mode == _mode)
+        if (!_hovering && _mode != Mode.Expanded)
+        {
+            _hoverGuard.Stop();
+            return;
+        }
+        // A drag on a slider keeps the panel as it is until the button comes up.
+        if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.Captured != null)
+            return;
+        bool over = CursorOverNotch();
+        if (_pinned)
+        {
+            // Once the pointer comes over the panel it behaves like a hovered one again.
+            if (over)
+            {
+                _pinned = false;
+                _hovering = true;
+                _hoverTimer.Stop();
+            }
+            return;
+        }
+        if (!over && _hovering)
+            SetHover(false);
+        else if (!over && _mode == Mode.Expanded && !_hoverTimer.IsEnabled)
+            Decide();
+        else if (over && !_hovering && _mode == Mode.Expanded)
+        {
+            // A tooltip or popup stole the mouse for a moment while the cursor never left: stay open.
+            _hovering = true;
+            _hoverTimer.Stop();
+        }
+    }
+
+    void Decide() => SetMode(_hovering || _pinned ? Mode.Expanded : RestingMode());
+
+    // The slim strip shows no content; every other mode has its own layer.
+    Layer LayerOf(Mode mode) => mode == Mode.Slim ? null : _layers[mode];
+
+    void SetMode(Mode mode, bool force = false)
+    {
+        if (mode == _mode && !force)
             return;
         var previous = _mode;
         _mode = mode;
-        bool showsCompactContent = mode == Mode.Compact;
-        foreach (var (layerMode, layer) in _layers)
+
+        // Start the crossfade from wherever each layer is now, so a change mid-animation never jumps.
+        var target = LayerOf(mode);
+        foreach (var layer in _layers.Values)
         {
-            bool isTarget = layerMode == mode || (layerMode == Mode.Compact && showsCompactContent);
-            layer.Element.IsHitTestVisible = isTarget;
-            if (isTarget)
-            {
-                layer.PendingReveal = true;
-            }
-            else
-            {
-                layer.PendingReveal = false;
-                layer.Opacity.Target = 0;
-            }
+            layer.StartOpacity = layer.Element.Opacity;
+            layer.Incoming = layer == target;
+            layer.Element.IsHitTestVisible = layer.Incoming;
         }
-        if (mode == Mode.Slim)
-            _layers[Mode.Compact].PendingReveal = false;
+        if (force && target != null)
+            target.StartOpacity = Math.Min(target.StartOpacity, 0.25);
+        _crossfade.Snap(0);
+        _crossfade.Target = 1;
+        _contentPop.Snap(0);
+        _contentPop.Target = 1;
 
         if (mode == Mode.Expanded)
         {
+            _hoverGuard.Start();
             SetTall(true);
-            _home.OnOpened();
-            _home.UpdateStats();
-            _statsTimer.Start();
-            _feed.AcknowledgeAll();
             OpenChanged?.Invoke(true);
         }
         else if (previous == Mode.Expanded)
         {
-            _statsTimer.Stop();
-            CloseMenus(immediate: true);
             if (_previousForeground != IntPtr.Zero)
                 ReturnFocus();
             OpenChanged?.Invoke(false);
@@ -636,51 +700,63 @@ public partial class IslandWindow : Window, IIslandHost
                 OnScreenChanged();
         }
         CatchZone.Visibility = mode == Mode.Slim ? Visibility.Visible : Visibility.Collapsed;
-        SyncView();
+        SyncViewsActive();
         SyncPanelStyle();
+        SyncPillEqualizer();
         Retarget();
-    }
-
-    // A fresh alert while one shows fades its content back in, so the change is noticed.
-    void RevealAgain(Mode mode)
-    {
-        var layer = _layers[mode];
-        layer.Opacity.Value = 0.25;
-        layer.PendingReveal = true;
-        EnsureAnimating();
-    }
-
-    double PillWidth()
-    {
-        double content = CompactBox.ActualWidth;
-        double equalizerSide = _media.PillEqualizer is FrameworkElement eq && eq.IsVisible && eq.ActualWidth > 0
-            ? EqualizerGap + eq.ActualWidth : 0;
-        double chipSide = LiveChip.IsVisible ? EqualizerGap + LiveChip.ActualWidth : 0;
-        double sides = 2 * Math.Max(equalizerSide, chipSide);
-        return Math.Max(NotchSettings.PillWidths[_settings.GetString("pillSize")], Math.Ceiling(content + sides + 2 * PillPadding));
     }
 
     (double Width, double Height, double Radius, double Ear) TargetOf(Mode mode)
     {
-        double pill = PillWidth();
+        double pill = NotchSettings.PillWidths[_settings.GetString("pillSize")];
         return mode switch
         {
             Mode.Slim => (Math.Round(pill * 0.62), SlimHeight, SlimHeight / 2, 4),
+            Mode.Media => (_mediaPillWidth, MediaPillHeight, MediaRadius, CompactEar),
             Mode.Alert => (AlertWidth, AlertHeight, OpenRadius, OpenEar),
-            Mode.Activity => (Math.Max(ActivityWidth, pill), PillHeight, CompactRadius, CompactEar),
+            Mode.Event => (_eventWidth, _eventHeight, _eventHeight > 40 ? OpenRadius : MediaRadius, _eventHeight > 40 ? OpenEar : CompactEar),
+            Mode.Activity => MediaLoaded ? (ActivityWidthNow, MediaPillHeight, MediaRadius, CompactEar) : (ActivityWidth, PillHeight, CompactRadius, CompactEar),
             Mode.Expanded => (ExpandedLayer.Width, Math.Max(PillHeight, ExpandedLayer.ActualHeight), OpenRadius, OpenEar),
             _ => (pill, PillHeight, CompactRadius, CompactEar),
         };
     }
 
+    // Volume and brightness over a playing track keep the media pill's width, but never so narrow the bar is short.
+    double ActivityWidthNow => MediaLoaded ? Math.Max(_mediaPillWidth, ActivityWidth) : ActivityWidth;
+
+    // The media pill is as wide as its content needs: cover, the whole title, the clock and the equaliser, within
+    // limits, so a short title gives a short pill.
+    void FitMediaPill()
+    {
+        var typeface = new Typeface(PillTitle.FontFamily, PillTitle.FontStyle, PillTitle.FontWeight, PillTitle.FontStretch);
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double Measure(string text, Typeface face, double size) =>
+            new FormattedText(text ?? "", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, Brushes.White, dpi).WidthIncludingTrailingWhitespace;
+        double title = Measure(PillTitle.Text, typeface, PillTitle.FontSize);
+        double time = Measure(PillTime.Text, new Typeface(PillTime.FontFamily, PillTime.FontStyle, PillTime.FontWeight, PillTime.FontStretch), PillTime.FontSize);
+        _pillEqualizer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double equalizer = PillEqualizerSlot.Visibility == Visibility.Visible ? 10 + _pillEqualizer.DesiredSize.Width : 0;
+        // Left inset, cover and its gap, title, gap and clock, equaliser, right inset.
+        double needed = 6 + PillCover.Width + 10 + title + 10 + time + equalizer + 14 + 4;
+        double width = Math.Clamp(Math.Ceiling(needed), MediaPillMinWidth, MediaPillMaxWidth);
+        if (Math.Abs(width - _mediaPillWidth) < 0.5)
+            return;
+        _mediaPillWidth = width;
+        if (_mode is Mode.Media or Mode.Activity)
+            Retarget();
+    }
+
+    // A track is loaded (or just went away): the closed pill wears the cover's colours.
+    bool MediaLoaded => _mediaPillWanted && (_media.Current != null || _mediaGrace.IsEnabled);
+
     void Retarget(bool snap = false)
     {
         var (width, height, radius, ear) = TargetOf(_mode);
-        ActivityLayer.Width = Math.Max(ActivityWidth, PillWidth());
-        CatchZone.Width = width + 2 * DropMargin;
+        _pillBackdrop.Target = MediaLoaded && _mode is Mode.Media or Mode.Activity ? 1 : 0;
+        if (snap)
+            _pillBackdrop.Snap(_pillBackdrop.Target);
+        CatchZone.Width = width + 80;
         CatchZone.Height = 12;
-        _fromWidth = _width.Value;
-        _fromHeight = _height.Value;
         _width.Target = width;
         _height.Target = height;
         _radius.Target = radius;
@@ -704,13 +780,7 @@ public partial class IslandWindow : Window, IIslandHost
         CompositionTarget.Rendering += OnFrame;
     }
 
-    double GeometryProgress()
-    {
-        double dw = Math.Abs(_width.Target - _fromWidth), dh = Math.Abs(_height.Target - _fromHeight);
-        double pw = dw < 1 ? 1 : 1 - Math.Abs(_width.Target - _width.Value) / dw;
-        double ph = dh < 1 ? 1 : 1 - Math.Abs(_height.Target - _height.Value) / dh;
-        return Math.Min(pw, ph);
-    }
+    static double EaseOut(double t) => 1 - Math.Pow(1 - Math.Clamp(t, 0, 1), 3);
 
     void OnFrame(object sender, EventArgs e)
     {
@@ -726,24 +796,43 @@ public partial class IslandWindow : Window, IIslandHost
         moving |= _radius.Step(dt, SpringSpec.Fade);
         moving |= _ear.Step(dt, SpringSpec.Fade);
         moving |= _light.Step(dt, SpringSpec.Fade);
+        moving |= _crossfade.Step(dt, SpringSpec.Fade);
+        moving |= _contentPop.Step(dt, SpringSpec.Pop);
+        moving |= _pillBackdrop.Step(dt, SpringSpec.Fade);
 
-        double progress = GeometryProgress();
+        // Outgoing content shrinks, blurs and is gone within the first third; incoming content fades in at once,
+        // sharpens and pops up to size (the pop spring may overshoot a touch) while drifting into place.
+        double p = Math.Clamp(_crossfade.Value, 0, 1);
+        double pop = _contentPop.Value;
         foreach (var layer in _layers.Values)
         {
-            if (layer.PendingReveal && progress >= RevealProgress)
+            double opacity, scale, blur;
+            if (layer.Incoming)
             {
-                layer.PendingReveal = false;
-                layer.Opacity.Target = 1;
+                // Content that was already on screen (a change mid-animation) only finishes what is left.
+                double travel = 1 - layer.StartOpacity;
+                opacity = layer.StartOpacity + travel * p;
+                layer.Shift.Y = -DriftPixels * (1 - EaseOut(p)) * travel;
+                scale = 1 - (1 - ContentScaleFrom) * (1 - pop) * travel;
+                blur = ContentBlur * (1 - EaseOut(p)) * travel;
             }
-            moving |= layer.PendingReveal;
-            bool fadingOut = layer.Opacity.Target < 0.5;
-            moving |= layer.Opacity.Step(dt, SpringSpec.Fade, fadingOut ? 0.45 : 1);
-            double opacity = Math.Clamp(layer.Opacity.Value, 0, 1);
+            else
+            {
+                double gone = Math.Min(1, p / OutgoingShare);
+                opacity = layer.StartOpacity * (1 - gone);
+                layer.Shift.Y = 0;
+                scale = 1 - 0.08 * gone;
+                blur = ContentBlur * gone;
+            }
+            layer.Scale.ScaleX = scale;
+            layer.Scale.ScaleY = scale;
+            SetBlur(layer, opacity > 0.001 ? blur : 0);
             layer.Element.Opacity = opacity;
-            // Content drifts up into place as it fades in; it leaves without moving.
-            layer.Shift.Y = fadingOut ? 0 : (1 - opacity) * 8;
+            layer.Element.Visibility = opacity > 0.001 ? Visibility.Visible : Visibility.Hidden;
         }
 
+        moving |= StepPanelSwap(dt);
+        SyncMediaGlowSize();
         ApplyGeometry();
         if (!moving)
         {
@@ -753,9 +842,23 @@ public partial class IslandWindow : Window, IIslandHost
         }
     }
 
+    // The blur is only attached while it shows, so settled content stays sharp and cheap to draw.
+    static void SetBlur(Layer layer, double radius)
+    {
+        if (radius < 0.3)
+        {
+            if (layer.Element.Effect != null)
+                layer.Element.Effect = null;
+            return;
+        }
+        layer.Blur.Radius = radius;
+        if (layer.Element.Effect != layer.Blur)
+            layer.Element.Effect = layer.Blur;
+    }
+
     void OnSettled()
     {
-        if (_mode != Mode.Expanded && _openMenu == null)
+        if (_mode != Mode.Expanded)
             SetTall(false);
     }
 
@@ -789,111 +892,93 @@ public partial class IslandWindow : Window, IIslandHost
         byte level = (byte)Math.Round(255 * light);
         _surfaceBrush.Color = Color.FromRgb(level, level, level);
 
-        if (BackdropHost.Visibility == Visibility.Visible)
+        bool backdrop = _shownView == _mediaView && _mediaView.Backdrop.Visibility == Visibility.Visible;
+        BackdropHost.Visibility = backdrop ? Visibility.Visible : Visibility.Collapsed;
+        if (backdrop)
         {
-            BackdropHost.Margin = new Thickness(x0, 0, 0, 0);
-            BackdropHost.Width = w;
+            BackdropHost.Margin = new Thickness(x0 - ear, 0, 0, 0);
+            BackdropHost.Width = w + 2 * ear;
             BackdropHost.Height = h;
             var local = geometry.Clone();
-            local.Transform = new TranslateTransform(-x0, 0);
+            local.Transform = new TranslateTransform(-(x0 - ear), 0);
             local.Freeze();
             BackdropHost.Clip = local;
-            BackdropHost.Opacity = ExpandedLayer.Opacity;
+            BackdropHost.Opacity = ExpandedLayer.Opacity * _mediaView.Opacity;
         }
     }
 
-    // ---------------------------------------------------------------- Screens inside the panel
+    // ---------------------------------------------------------------- Tabs inside the panel
 
-    void SyncView()
+    // Switching tabs while open: the old tab fades out, then the new one takes its place, the island springs to the
+    // new height and the new tab fades in while drifting up.
+    void ShowTab(FrameworkElement view)
     {
-        bool anyView = _views.Any(v => v.Button.IsChecked == true);
-        var next = _views.FirstOrDefault(v => v.Button.IsChecked == true).View ?? _home;
-        bool showsMedia = _mediaButton.IsChecked == true;
-        bool mediaOnScreen = showsMedia && _mode == Mode.Expanded;
-        HomeButton.IsHitTestVisible = anyView;
-        _resetButton.Visibility = _customiseButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        BackdropHost.Visibility = mediaOnScreen ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var (button, view) in _views)
+        if (view == _shownView && _pendingView == null)
+            return;
+        if (_mode != Mode.Expanded)
         {
-            if (view is IPanelView panelView)
-                panelView.SetActive(button.IsChecked == true && _mode == Mode.Expanded);
+            SwapTo(view);
+            _panelFade.Snap(1);
+            ApplyPanelFade();
+            return;
         }
-        SyncToolsButton();
-        ApplyPanelWidth(next);
-        SyncShelfButton();
+        _pendingView = view;
+        _panelFade.Target = 0;
+        EnsureAnimating();
+    }
+
+    void SwapTo(FrameworkElement view)
+    {
+        if (_shownView != null && _shownView != view)
+        {
+            _shownView.Visibility = Visibility.Collapsed;
+            _shownView.Opacity = 0;
+        }
+        _shownView = view;
+        view.Visibility = Visibility.Visible;
+        SyncViewsActive();
         SyncPanelStyle();
-        if (next != _shownView)
-            SwapView(_shownView, next);
     }
 
-    // The outgoing screen fades out quickly; the new one fades in and drifts up while the island springs to its
-    // height.
-    void SwapView(FrameworkElement outgoing, FrameworkElement incoming)
+    bool StepPanelSwap(double dt)
     {
-        _shownView = incoming;
-        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(90));
-        fadeOut.Completed += (_, _) =>
+        bool moving = _panelFade.Step(dt, SpringSpec.Panel);
+        if (_pendingView != null && _panelFade.Value < 0.03)
         {
-            if (_shownView != outgoing)
-            {
-                outgoing.BeginAnimation(OpacityProperty, null);
-                outgoing.Opacity = 0;
-                outgoing.Visibility = Visibility.Collapsed;
-            }
-        };
-        outgoing.IsHitTestVisible = false;
-        outgoing.BeginAnimation(OpacityProperty, fadeOut);
-
-        incoming.Visibility = Visibility.Visible;
-        incoming.IsHitTestVisible = true;
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        incoming.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240))
-        {
-            BeginTime = TimeSpan.FromMilliseconds(70),
-            EasingFunction = ease,
-        });
-        if (incoming.RenderTransform is TranslateTransform shift)
-        {
-            shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(320))
-            {
-                BeginTime = TimeSpan.FromMilliseconds(70),
-                EasingFunction = ease,
-            });
+            var next = _pendingView;
+            _pendingView = null;
+            SwapTo(next);
+            _panelFade.Snap(0);
+            _panelFade.Target = 1;
+            moving = true;
         }
+        ApplyPanelFade();
+        return moving;
     }
 
-    // The tools button looks checked while one of its screens is open.
-    void SyncToolsButton()
+    void ApplyPanelFade()
     {
-        if (_toolsButton != null)
-            _toolsButton.IsChecked = _tools.Values.Any(t => t.Button.IsChecked == true);
+        if (_shownView == null)
+            return;
+        double p = Math.Clamp(_panelFade.Value, 0, 1);
+        _shownView.Opacity = p;
+        if (_shownView.RenderTransform is TranslateTransform shift)
+            shift.Y = _pendingView == null ? DriftPixels * (1 - EaseOut(p)) : 0;
     }
 
-    // Wider tools (terminal, GitHub) ask for their own width; everything else uses the chosen panel width.
-    void ApplyPanelWidth(FrameworkElement shown = null)
+    void SyncViewsActive()
     {
-        shown ??= _shownView;
-        double width = (shown as IPanelView)?.PreferredWidth ?? NotchSettings.PanelWidths[_settings.GetString("panelWidth")];
-        if (Math.Abs(ExpandedLayer.Width - width) > 0.5)
-        {
-            ExpandedLayer.Width = width;
-            if (_mode == Mode.Expanded)
-                Retarget();
-        }
+        bool open = _mode == Mode.Expanded;
+        foreach (var (_, view) in _tabs)
+            (view as IPanelView)?.SetActive(open && view == _shownView);
     }
 
-    void SyncShelfButton()
-    {
-        _shelfButton.Visibility = _shelf.Count > 0 || _shelfButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    // In light mode the open home panel, timer, shelf and settings turn white; the closed pill, alerts and the media
-    // card stay black.
+    // In light mode the notifications tab turns white; the closed pill, alerts and the media card stay black.
     void SyncPanelStyle()
     {
         string style = _settings.GetString("panelStyle");
         bool lightTheme = ForceLightPanel || style == "light" || (style == "system" && _screen != null && _screen.SystemUsesLightTheme);
-        bool light = lightTheme && _mode == Mode.Expanded && _mediaButton?.IsChecked != true;
+        bool light = lightTheme && _mode == Mode.Expanded && _shownView != _mediaView;
         _light.Target = light ? 1 : 0;
         if (light != _isLightPanel)
         {
@@ -904,77 +989,170 @@ public partial class IslandWindow : Window, IIslandHost
         EnsureAnimating();
     }
 
-    // ---------------------------------------------------------------- Closed pill content
+    // ---------------------------------------------------------------- Media pill
 
-    void OnCompactContentChanged()
+    // The media pill stays while a track is loaded, playing or paused; the clock comes back a moment after the
+    // last player goes away, so a gap between tracks never flickers.
+    void OnMediaChanged()
     {
-        double half = CompactBox.ActualWidth / 2;
-        if (_media.PillEqualizer is FrameworkElement eq)
-            EqualizerShift.X = Math.Round(half + EqualizerGap + eq.ActualWidth / 2);
-        LiveChipShift.X = -Math.Round(half + EqualizerGap + LiveChip.ActualWidth / 2);
-        if (_mode is Mode.Compact or Mode.Slim or Mode.Activity)
-            Retarget();
+        var track = _media.Current;
+        if (track != null)
+        {
+            _mediaGrace.Stop();
+            _mediaPillWanted = true;
+            SyncMediaPill(track);
+        }
+        else if (_mediaPillWanted && !_mediaGrace.IsEnabled)
+        {
+            _mediaGrace.Start();
+        }
+        if (_mode is Mode.Compact or Mode.Slim or Mode.Media)
+            SetMode(RestingMode());
+        SyncPillEqualizer();
+        Retarget();
     }
+
+    void SyncMediaPill(MediaTrack track)
+    {
+        if (track == null)
+            return;
+        if (track.Title != _pillTitleText)
+        {
+            _pillTitleText = track.Title;
+            PillTitle.Text = track.Title;
+            PillTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
+        }
+        object coverKey = (object)track.Cover ?? track.AppIcon;
+        if (coverKey != _pillCoverSource)
+        {
+            _pillCoverSource = coverKey;
+            // Video thumbnails keep their wide shape, so the whole picture shows instead of a dark middle slice.
+            double aspect = track.Cover != null ? Math.Clamp((double)track.Cover.PixelWidth / Math.Max(1, track.Cover.PixelHeight), 1, 16.0 / 9.0) : 1;
+            PillCover.Width = Math.Round(PillCover.Height * aspect);
+            PillCover.CornerRadius = new CornerRadius(aspect > 1.2 ? 6 : 7);
+            if (track.Cover != null)
+                PillCover.Background = new ImageBrush(track.Cover) { Stretch = Stretch.UniformToFill };
+            else if (track.AppIcon != null)
+                PillCover.Background = new ImageBrush(track.AppIcon) { Stretch = Stretch.Uniform };
+            else
+                PillCover.Background = new SolidColorBrush(Color.FromArgb(51, 255, 255, 255));
+            var pop = new DoubleAnimation(0.6, 1, TimeSpan.FromMilliseconds(420))
+            {
+                EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.5 },
+            };
+            PillCoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+            PillCoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+        }
+        SetPillBackdrop(track);
+        _pillEqualizer.Tint = track.Tint ?? Colors.White;
+        FitMediaPill();
+    }
+
+    // The pill shows the blurred cover; without a cover it glows in a flat colour from the player.
+    void SetPillBackdrop(MediaTrack track)
+    {
+        var cover = track?.Cover;
+        if (PillBackdropImage.Source != cover)
+        {
+            PillBackdropImage.Source = cover;
+            PillBackdropImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(500)));
+        }
+        var c = track?.Glow ?? Color.FromRgb(0x3a, 0x3a, 0x3c);
+        PillBackdropFill.Fill = new SolidColorBrush(Color.FromArgb(cover == null ? (byte)150 : (byte)255, c.R, c.G, c.B));
+    }
+
+    // The pill's backdrop and media content span the island's live size, so they follow the spring instead of
+    // popping to the final size.
+    void SyncMediaGlowSize()
+    {
+        double ear = Math.Max(0, _ear.Value);
+        double width = Math.Max(0, _width.Value + 2 * ear), height = Math.Max(0, _height.Value);
+        double backdrop = Math.Clamp(_pillBackdrop.Value, 0, 1);
+        PillBackdrop.Opacity = backdrop;
+        PillBackdrop.Visibility = backdrop > 0.001 ? Visibility.Visible : Visibility.Hidden;
+        if (backdrop > 0.001)
+        {
+            PillBackdrop.Width = width;
+            PillBackdrop.Height = height;
+        }
+        if (MediaPillLayer.Visibility == Visibility.Visible)
+        {
+            MediaPillLayer.Width = width;
+            MediaPillLayer.Height = height;
+            MediaPillContent.Margin = new Thickness(ear + 6, 0, ear + 14, 0);
+        }
+    }
+
+    void SyncPillEqualizer()
+    {
+        var track = _media.Current;
+        bool show = _settings.GetBool("equalizer") && track != null && track.IsPlaying;
+        PillEqualizerSlot.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        FitMediaPill();
+        _pillEqualizer.IsPlaying = show && _mode == Mode.Media && IsVisible;
+    }
+
+    void ApplyEqualizerLook() =>
+        _pillEqualizer.SetLook(_settings.GetString("equalizerStyle"), _settings.GetString("equalizerSize"),
+            NotchSettings.MotionSpeeds[_settings.GetString("equalizerSpeed")]);
+
+    // ---------------------------------------------------------------- Notifications
+
+    // A new notification grows the notch like a phone's island, with the sending app's tile, then it shrinks back
+    // after a few seconds. Not while the list is already on screen, or with alerts off.
+    void OnNotificationArrived(NotificationItem item)
+    {
+        if (item == null || !_settings.GetBool("alerts") || !IsVisible)
+            return;
+        if (_mode == Mode.Expanded && _shownView == _notificationsView)
+        {
+            _notifications.MarkAllRead();
+            return;
+        }
+        ShowEvent(LiveEvents.Notification(item.AppName, item.AppIcon, item.Title, item.Body),
+            LiveEvents.NotificationWidth, LiveEvents.NotificationHeight, 5);
+    }
+
+    // ---------------------------------------------------------------- Clock, volume, activities
 
     void UpdateClock()
     {
         var now = DateTime.Now;
         bool is24 = _settings.GetBool("clock24h");
-        string time = now.ToString(is24 ? "HH:mm" : "h:mm tt");
-        CompactTime.Text = time;
-        BigTime.Text = time;
-        DateLabel.Text = now.ToString("dddd, d MMMM");
+        string time = now.ToString(is24 ? "HH:mm" : "h:mm");
+        // The resting notch reads like a phone's status bar: "10:30 AM".
+        CompactTime.Text = is24 ? time : now.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+        PillTime.Text = time;
+        if (_mediaPillWanted)
+            FitMediaPill();
+        HeaderTime.Text = time;
         _clockTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(200, 60000 - now.Second * 1000 - now.Millisecond + 30));
         _clockTimer.Start();
     }
 
-    // The closed pill's left side shows one live thing: a running timer first, else the first transfer.
-    void SyncLiveChip()
+    // The volume keys (or another app) show the level in the pill; the notch's own slider does not.
+    void OnVolumeChanged(bool own)
     {
-        string glyph = null, text = null;
-        Brush brush = null;
-        bool paused = false;
-        if (_timerClock.IsActive)
-        {
-            glyph = Icons.Timer;
-            brush = _timerClock.Mode switch
-            {
-                "stopwatch" => StateColors.Stopwatch,
-                "pomodoro" => _timerClock.Phase == "focus" ? StateColors.Critical : StateColors.Idle,
-                _ => StateColors.Waiting,
-            };
-            text = TimerClock.ClockText(_timerClock.DisplayMs);
-            paused = !_timerClock.IsRunning;
-        }
-        else if (_transfers.Transfers.Count > 0)
-        {
-            var transfer = _transfers.Transfers[0];
-            glyph = Icons.Download;
-            brush = StateColors.Busy;
-            text = transfer.Progress is double p ? $"{Math.Round(p * 100)}%" : transfer.Detail.Split(" · ")[0];
-        }
-        LiveChip.Visibility = glyph == null ? Visibility.Collapsed : Visibility.Visible;
-        if (glyph == null)
+        if (own || DateTime.Now < _audioQuietUntil || !_settings.GetBool("osd") || !IsVisible || _mode == Mode.Expanded)
             return;
-        LiveChipIcon.Text = glyph;
-        LiveChipIcon.Foreground = brush;
-        LiveChipLabel.Text = text;
-        LiveChip.Opacity = paused ? 140 / 255.0 : 1;
+        double level = _audio.IsMuted ? 0 : _audio.Volume;
+        string glyph = level <= 0 ? Icons.Mute : level < 0.34 ? Icons.VolumeLow : level < 0.67 ? Icons.VolumeMid : Icons.VolumeHigh;
+        ShowActivity(new ActivityInfo(glyph, "", $"{Math.Round(_audio.Volume * 100)}%", level, 1.5, LevelBrush: Brushes.White));
     }
 
-    void SyncNotifications()
+    // Brightness keys and the quick settings slider show the level the same way as volume.
+    void OnBrightnessChanged(double level)
     {
-        int unread = _feed.UnreadCount;
-        UnreadBadge.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
-        UnreadText.Text = unread > 99 ? "99+" : unread.ToString();
-        _home.SetNotifications(_feed.Items);
+        if (DateTime.Now < _audioQuietUntil || !_settings.GetBool("osd") || !IsVisible || _mode == Mode.Expanded)
+            return;
+        ShowActivity(new ActivityInfo(Icons.Brightness, "", $"{Math.Round(level * 100)}%", level, 1.5, LevelBrush: Brushes.White));
     }
 
     void PopActivityIcon()
     {
         var pop = new DoubleAnimation(0.3, 1, TimeSpan.FromMilliseconds(420))
         {
-            BeginTime = TimeSpan.FromMilliseconds(150),
+            BeginTime = TimeSpan.FromMilliseconds(80),
             EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 },
         };
         ActivityIconScale.ScaleX = 0.3;
@@ -1012,204 +1190,48 @@ public partial class IslandWindow : Window, IIslandHost
         timer.Start();
     }
 
-    // ---------------------------------------------------------------- Header menus
-
-    void OpenMenu(IHeaderMenu menu)
+    void SyncSystemOsd()
     {
-        CloseMenus(immediate: true);
-        var (button, frame, _) = _menus.First(m => m.Menu == menu);
-        _openMenu = menu;
-        button.Tag = "menu-open";
-        SetTall(true);
-
-        var headerCorner = Header.TranslatePoint(new Point(Header.ActualWidth, Header.ActualHeight), Stage);
-        Canvas.SetLeft(frame, Math.Round(headerCorner.X - MenuWidth));
-        Canvas.SetTop(frame, Math.Round(headerCorner.Y + 6));
-        frame.Visibility = Visibility.Visible;
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        frame.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
-        var scale = (ScaleTransform)frame.RenderTransform;
-        var grow = new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(260))
-        {
-            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 },
-        };
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-        try
-        {
-            menu.OnOpened();
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"opening a menu failed: {e.Message}");
-        }
+        if (_systemOsd == null)
+            return;
+        _systemOsd.Active = IsVisible && _settings.GetBool("osd");
+        _systemOsd.QuickSettingsActive = IsVisible && _settings.GetBool("quickSettings");
     }
 
-    void CloseMenus(bool immediate)
+    // Win+A: the control centre opens and stays open, without the pointer on it, until the pointer has been over it
+    // and leaves, another window is picked, or Win+A is pressed again.
+    void ToggleControlCentre()
     {
-        if (_openMenu == null)
+        if (_mode == Mode.Expanded && _shownView == _controlView)
+        {
+            _pinned = false;
+            _hovering = CursorOverNotch();
+            if (!_hovering)
+                SetMode(RestingMode());
             return;
-        var (button, frame, menu) = _menus.First(m => m.Menu == _openMenu);
-        _openMenu = null;
-        button.Tag = null;
-        try
-        {
-            menu.OnClosed();
         }
-        catch (Exception e)
-        {
-            Log.Warn($"closing a menu failed: {e.Message}");
-        }
-        if (immediate)
-        {
-            frame.BeginAnimation(OpacityProperty, null);
-            frame.Visibility = Visibility.Collapsed;
-        }
+        foreach (var (tab, view) in _tabs)
+            tab.IsChecked = view == _controlView;
+        _pinned = true;
+        if (_mode == Mode.Expanded)
+            ShowTab(_controlView);
         else
         {
-            var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120));
-            fade.Completed += (_, _) =>
-            {
-                if (_openMenu != menu)
-                    frame.Visibility = Visibility.Collapsed;
-            };
-            frame.BeginAnimation(OpacityProperty, fade);
-        }
-        if (_previousForeground != IntPtr.Zero)
-            ReturnFocus();
-        SetHover(IsMouseOver);
-    }
-
-    void OnStagePreviewMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (_openMenu == null)
-            return;
-        var (button, frame, _) = _menus.First(m => m.Menu == _openMenu);
-        if (e.OriginalSource is DependencyObject source && (IsWithin(source, frame) || IsWithin(source, button)))
-            return;
-        CloseMenus(immediate: false);
-    }
-
-    static bool IsWithin(DependencyObject node, DependencyObject ancestor)
-    {
-        while (node != null)
-        {
-            if (node == ancestor)
-                return true;
-            node = node is Visual or System.Windows.Media.Media3D.Visual3D
-                ? VisualTreeHelper.GetParent(node)
-                : LogicalTreeHelper.GetParent(node);
-        }
-        return false;
-    }
-
-    // ---------------------------------------------------------------- File drags onto the notch
-
-    // While a mouse button is held near the notch, a faint catch zone appears around it so files dragged from
-    // Explorer or a browser are noticed before they touch the island itself.
-    void WatchDrag()
-    {
-        if (!IsVisible || _hwnd == IntPtr.Zero)
-            return;
-        bool buttonDown = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
-        if (!buttonDown)
-        {
-            if (_mode != Mode.Slim && CatchZone.Visibility == Visibility.Visible && !_dropOpen)
-                CatchZone.Visibility = Visibility.Collapsed;
-            return;
-        }
-        if (_mode == Mode.Expanded || !Native.GetCursorPos(out var cursor))
-            return;
-        var monitor = Native.PrimaryMonitor().rcMonitor;
-        double cx = CenterX(monitor);
-        double halfWidth = (_width.Value / 2 + DropMargin) * _dpiScale;
-        double bottom = monitor.Top + (_height.Value + DropMargin) * _dpiScale;
-        bool near = cursor.X >= cx - halfWidth && cursor.X <= cx + halfWidth && cursor.Y <= bottom && cursor.Y >= monitor.Top;
-        if (near && CatchZone.Visibility != Visibility.Visible)
-        {
-            CatchZone.Width = _width.Value + 2 * DropMargin;
-            CatchZone.Height = _height.Value + DropMargin;
-            CatchZone.Visibility = Visibility.Visible;
+            _pendingView = null;
+            SwapTo(_controlView);
+            _panelFade.Snap(1);
+            ApplyPanelFade();
+            SetMode(Mode.Expanded);
         }
     }
-
-    static bool HasFiles(DragEventArgs e) => e.Data.GetDataPresent(DataFormats.FileDrop);
-
-    void OnDragEnter(object sender, DragEventArgs e)
-    {
-        _dragLeaveTimer.Stop();
-        _dragInside = true;
-        e.Effects = HasFiles(e) ? DragDropEffects.Copy : DragDropEffects.None;
-        if (HasFiles(e))
-            OpenDrop();
-        e.Handled = true;
-    }
-
-    void OnDragOver(object sender, DragEventArgs e)
-    {
-        _dragLeaveTimer.Stop();
-        _dragInside = true;
-        e.Effects = HasFiles(e) ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
-    }
-
-    void OpenDrop()
-    {
-        if (_dropOpen)
-            return;
-        _dropOpen = true;
-        _viewBeforeDrop = _views.FirstOrDefault(v => v.Button.IsChecked == true).Button;
-        _shelfButton.Visibility = Visibility.Visible;
-        _shelfButton.IsChecked = true;
-        _shelf.SetDropActive(true);
-        CatchZone.Width = ExpandedLayer.Width + 2 * DropMargin;
-        SetMode(Mode.Expanded);
-    }
-
-    void CloseDrop()
-    {
-        if (!_dropOpen)
-            return;
-        _dropOpen = false;
-        _shelf.SetDropActive(false);
-        if (_viewBeforeDrop != null)
-            _viewBeforeDrop.IsChecked = true;
-        else
-            _shelfButton.IsChecked = false;
-        CatchZone.Visibility = _mode == Mode.Slim ? Visibility.Visible : Visibility.Collapsed;
-        SetHover(IsMouseOver);
-    }
-
-    void OnDrop(object sender, DragEventArgs e)
-    {
-        _dragLeaveTimer.Stop();
-        _dragInside = false;
-        e.Handled = true;
-        if (!HasFiles(e) || e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
-        {
-            CloseDrop();
-            return;
-        }
-        _dropOpen = false;
-        _shelf.SetDropActive(false);
-        CatchZone.Visibility = _mode == Mode.Slim ? Visibility.Visible : Visibility.Collapsed;
-        int added = _shelf.AddPaths(paths);
-        _shelfButton.IsChecked = true;
-        ShowActivity(new ActivityInfo(
-            null,
-            added > 0 ? $"{added} {(added == 1 ? "file" : "files")} on the shelf" : "Already on the shelf",
-            $"{_shelf.Count}",
-            Seconds: 2.5,
-            PathIcon: Icons.Shelf));
-        SetHover(IsMouseOver);
-    }
-
-    // ---------------------------------------------------------------- Events from the services
 
     void OnSettingChanged(string key)
     {
         switch (key)
         {
+            case "osd" or "quickSettings":
+                SyncSystemOsd();
+                break;
             case "accent":
                 App.ApplyAccent(_settings.Accent);
                 break;
@@ -1217,11 +1239,11 @@ public partial class IslandWindow : Window, IIslandHost
                 SyncPanelStyle();
                 break;
             case "pillSize":
-                if (_mode is Mode.Compact or Mode.Slim or Mode.Activity)
-                    Retarget();
+                Retarget();
                 break;
             case "panelWidth":
-                ApplyPanelWidth();
+                ExpandedLayer.Width = NotchSettings.PanelWidths[_settings.GetString("panelWidth")];
+                Retarget();
                 break;
             case "clock24h":
                 UpdateClock();
@@ -1230,172 +1252,72 @@ public partial class IslandWindow : Window, IIslandHost
                 if (_mode is Mode.Compact or Mode.Slim)
                     SetMode(RestingMode());
                 break;
+            case "equalizer":
+                SyncPillEqualizer();
+                break;
+            case "equalizerStyle" or "equalizerSize" or "equalizerSpeed":
+                ApplyEqualizerLook();
+                SyncPillEqualizer();
+                break;
             case "startWithWindows":
                 App.SetStartWithWindows(_settings.GetBool("startWithWindows"));
                 break;
         }
     }
 
-    void OnResetClicked()
-    {
-        _resetButton.IsChecked = false;
-        if (Equals(_resetButton.Tag, "armed"))
-        {
-            _resetArmTimer.Stop();
-            _resetButton.Tag = null;
-            _settings.Reset();
-            return;
-        }
-        _resetButton.Tag = "armed";
-        _resetArmTimer.Stop();
-        _resetArmTimer.Start();
-    }
-
-    void OnNotificationArrived(NotificationItem item)
-    {
-        if (item == null || !_settings.GetBool("alerts"))
-            return;
-        double seconds = item.IsCritical ? 10 : 5;
-        string title = NotificationRow.PlainText(item.Title) is { Length: > 0 } t ? t : item.AppName is { Length: > 0 } app ? app : "Notification";
-        string detail = NotificationRow.PlainText(item.Body) is { Length: > 0 } b ? b : item.AppName;
-        ShowAlert(new AlertInfo(Icons.Info, title, detail, seconds, item.IsCritical ? StateColors.Critical : null,
-            item.AppIcon, item.AppIcon == null ? Icons.Notifications : null));
-    }
-
-    void OnBatteryChanged(BatteryReading reading)
-    {
-        _home.SetBattery(reading);
-        var previous = _lastBattery;
-        _lastBattery = reading;
-        if (reading == null || previous == null)
-            return;
-        string glyph = reading.IsPluggedIn ? Icons.BatteryCharging : Icons.Battery;
-        if (reading.IsPluggedIn != previous.IsPluggedIn)
-        {
-            ShowActivity(new ActivityInfo(glyph, reading.IsPluggedIn ? "Charging" : "On battery", $"{reading.Percent}%",
-                reading.Percent / 100.0, 3, reading.IsPluggedIn ? StateColors.Idle : null, reading.IsPluggedIn ? StateColors.Idle : null));
-        }
-        bool crossedLow = new[] { 20, 10, 5 }.Any(low => reading.Percent <= low && previous.Percent > low);
-        if (!reading.IsPluggedIn && crossedLow)
-        {
-            ShowAlert(new AlertInfo(glyph, "Battery low",
-                reading.SecondsToEmpty > 0
-                    ? $"{reading.Percent}% left, about {HomeView.DurationText(reading.SecondsToEmpty)}"
-                    : $"{reading.Percent}% left, plug in soon",
-                10, StateColors.Critical));
-        }
-    }
-
-    // Devices already connected when the notch starts would otherwise all announce themselves at sign-in.
-    void OnBluetoothConnected(BluetoothDevice device)
-    {
-        if (device == null || DateTime.Now < _bluetoothQuietUntil)
-            return;
-        ShowActivity(new ActivityInfo(device.Glyph, device.Name,
-            device.Battery is int battery ? $"{battery}%" : "Connected",
-            device.Battery is int level ? level / 100.0 : null, 3));
-    }
-
-    // Volume and brightness show their level in the pill, unless the notch is hidden, already open, or the
-    // setting is off.
-    void OnLevelChanged(LevelReading reading)
-    {
-        if (reading == null || !_settings.GetBool("osd") || !IsVisible || _mode == Mode.Expanded)
-            return;
-        string glyph, title;
-        switch (reading.Kind)
-        {
-            case LevelKind.Brightness:
-                glyph = Icons.Brightness;
-                title = "Brightness";
-                break;
-            case LevelKind.Microphone:
-                glyph = Icons.Microphone;
-                title = "Microphone";
-                break;
-            default:
-                glyph = reading.IsMuted || reading.Level <= 0 ? Icons.Mute
-                    : reading.Level < 0.34 ? Icons.VolumeLow : reading.Level < 0.67 ? Icons.VolumeMid : Icons.VolumeHigh;
-                title = reading.IsMuted ? "Muted" : "Volume";
-                break;
-        }
-        ShowActivity(new ActivityInfo(glyph, title, $"{Math.Round(reading.Level * 100)}%", reading.IsMuted ? 0 : reading.Level, 1.5));
-    }
-
-    void OnTimerFinished(string title, string detail)
-    {
-        ShowAlert(new AlertInfo(Icons.Timer, title, detail, 10, StateColors.Waiting));
-        try
-        {
-            string sound = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media", "Alarm01.wav");
-            if (File.Exists(sound))
-                new SoundPlayer(sound).Play();
-            else
-                SystemSounds.Exclamation.Play();
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"playing the timer sound failed: {e.Message}");
-        }
-    }
-
     // ---------------------------------------------------------------- Offscreen snapshots (--snapshot)
 
-    // Renders one state of the island to a PNG without showing a window: "compact", "home", a screen ("media",
-    // "timer", "shelf", "customise", "web", "terminal", "github", "phone") or a menu ("menu:bell", "menu:clipboard",
-    // "menu:tools", "menu:cc"). Used to check layouts while developing.
+    // Renders one state of the island to a PNG without showing a window: "compact", "pill" (the media pill),
+    // "media" or "notifications". Used to check layouts while developing.
     public bool ForceLightPanel { get; set; }
 
     public void PrepareSnapshot(string target)
     {
         LayoutStage();
-        if (target == "compact")
-            return;
-        SetMode(Mode.Expanded);
-        var toggle = target switch
+        switch (target)
         {
-            "media" => _mediaButton,
-            "timer" => _timerButton,
-            "shelf" => _shelfButton,
-            "customise" => _customiseButton,
-            _ => _tools.TryGetValue(target, out var tool) ? tool.Button : null,
-        };
-        if (toggle != null)
-            toggle.IsChecked = true;
-        if (target.StartsWith("menu:"))
-        {
-            int index = target switch { "menu:bell" => 0, "menu:clipboard" => 1, "menu:tools" => 2, _ => 3 };
-            LayoutStage();
-            if (_openMenu != _menus[index].Menu)
-                OpenMenu(_menus[index].Menu);
+            case "compact":
+                SetMode(Mode.Compact);
+                break;
+            case "pill":
+                if (_media.Current != null)
+                    SyncMediaPill(_media.Current);
+                else
+                {
+                    PillTitle.Text = "Nothing playing";
+                    PillBackdropFill.Fill = new SolidColorBrush(Color.FromRgb(0xd8, 0x4a, 0x1b));
+                    _mediaPillWanted = true;
+                    _mediaGrace.Start();
+                }
+                PillEqualizerSlot.Visibility = Visibility.Visible;
+                SetMode(Mode.Media);
+                break;
+            case "charging" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.Charging(true, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 30);
+                break;
+            case "earbuds" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
+                break;
+            case "charging" or "earbuds":
+                break;
+            default:
+                SetMode(Mode.Expanded);
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                foreach (var (other, _) in _tabs)
+                    other.IsChecked = other == tab.Tab;
+                _pendingView = null;
+                SwapTo(tab.View);
+                _panelFade.Snap(1);
+                ApplyPanelFade();
+                if (Enum.TryParse<QuickListCard.ListKind>(target, ignoreCase: true, out var list) && list != QuickListCard.ListKind.None)
+                    _controlView.OpenList(list);
+                break;
         }
     }
 
     public void SaveSnapshot(string path)
     {
-        foreach (var view in _views.Select(v => v.View).Append(_home))
-        {
-            view.BeginAnimation(OpacityProperty, null);
-            view.Opacity = view == _shownView ? 1 : 0;
-            view.Visibility = view == _shownView ? Visibility.Visible : Visibility.Collapsed;
-            if (view.RenderTransform is TranslateTransform shift)
-            {
-                shift.BeginAnimation(TranslateTransform.YProperty, null);
-                shift.Y = 0;
-            }
-        }
-        foreach (var (_, frame, _) in _menus)
-        {
-            frame.BeginAnimation(OpacityProperty, null);
-            frame.Opacity = 1;
-            if (frame.RenderTransform is ScaleTransform scale)
-            {
-                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                scale.ScaleX = scale.ScaleY = 1;
-            }
-        }
-        if (ForceLightPanel && _mode == Mode.Expanded && _mediaButton.IsChecked != true)
+        if (ForceLightPanel && _mode == Mode.Expanded && _shownView != _mediaView)
         {
             ExpandedLayer.Resources.MergedDictionaries.Clear();
             ExpandedLayer.Resources.MergedDictionaries.Add(_lightPanel);
@@ -1403,19 +1325,27 @@ public partial class IslandWindow : Window, IIslandHost
         }
         LayoutStage();
         Retarget(snap: true);
-        foreach (var (layerMode, layer) in _layers)
+        _crossfade.Snap(1);
+        var target = LayerOf(_mode);
+        foreach (var layer in _layers.Values)
         {
-            bool shown = layerMode == (_mode == Mode.Slim ? Mode.Compact : _mode);
-            layer.Opacity.Snap(shown ? 1 : 0);
-            layer.PendingReveal = false;
+            bool shown = layer == target;
             layer.Element.Opacity = shown ? 1 : 0;
+            layer.Element.Visibility = shown ? Visibility.Visible : Visibility.Hidden;
             layer.Shift.Y = 0;
+            layer.Scale.ScaleX = 1;
+            layer.Scale.ScaleY = 1;
+            layer.Element.Effect = null;
         }
+        _contentPop.Snap(1);
+        PillBackdropImage.BeginAnimation(OpacityProperty, null);
+        PillBackdropImage.Opacity = 1;
         _light.Snap(_light.Target);
+        SyncMediaGlowSize();
         ApplyGeometry();
         LayoutStage();
 
-        double height = _mode == Mode.Expanded ? Math.Max(_height.Value + 20, MenuBottom() + 20) : 70;
+        double height = _mode == Mode.Expanded ? _height.Value + 20 : 70;
         const double scaleFactor = 1.5;
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
@@ -1440,12 +1370,6 @@ public partial class IslandWindow : Window, IIslandHost
         encoder.Save(stream);
     }
 
-    double MenuBottom()
-    {
-        var frame = _menus.FirstOrDefault(m => m.Menu == _openMenu).Frame;
-        return frame == null ? 0 : Canvas.GetTop(frame) + frame.ActualHeight;
-    }
-
     void LayoutStage()
     {
         const double height = 1400;
@@ -1454,14 +1378,13 @@ public partial class IslandWindow : Window, IIslandHost
         Stage.UpdateLayout();
     }
 
-
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        if (_hwnd != IntPtr.Zero)
+            Native.RemoveClipboardFormatListener(_hwnd);
         _screen?.Dispose();
-        var disposables = new List<IDisposable> { _feed, _battery, _bluetooth, _transfers, _levels, _timerClock, _media, _timerView, _shelf, _customise };
-        disposables.AddRange(_tools.Values.Select(t => t.View).OfType<IDisposable>());
-        foreach (var disposable in disposables)
+        foreach (var disposable in new IDisposable[] { _systemOsd, _mediaView, _media, _notifications, _brightness, _power, _bluetooth, _usage })
         {
             try
             {
@@ -1471,7 +1394,5 @@ public partial class IslandWindow : Window, IIslandHost
             {
             }
         }
-        foreach (var (_, frame, _) in _menus)
-            (frame.Child as IDisposable)?.Dispose();
     }
 }

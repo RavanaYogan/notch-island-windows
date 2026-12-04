@@ -80,10 +80,12 @@ public sealed class ScreenWatcher : IDisposable
                 bool onPrimary = rect.Left < primary.Right && rect.Right > primary.Left && rect.Top < primary.Bottom && rect.Bottom > primary.Top;
                 if (onPrimary)
                 {
-                    if (rect.Left <= primary.Left && rect.Top <= primary.Top && rect.Right >= primary.Right && rect.Bottom >= primary.Bottom)
+                    // A maximised window overhangs the screen by its resize border, so with an auto-hidden taskbar
+                    // it covers the whole monitor too; only a window that is not maximised counts as fullscreen.
+                    if (Native.IsZoomed(foreground))
+                        maximized = rect.Top <= primary.Top + 8;
+                    else if (rect.Left <= primary.Left && rect.Top <= primary.Top && rect.Right >= primary.Right && rect.Bottom >= primary.Bottom)
                         fullscreen = true;
-                    else if (Native.IsZoomed(foreground) && rect.Top <= primary.Top + 8)
-                        maximized = true;
                 }
             }
         }

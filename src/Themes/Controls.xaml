@@ -71,15 +71,16 @@
     <Style x:Key="TextButton" TargetType="Button">
         <Setter Property="Background" Value="{DynamicResource Fill1}"/>
         <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
-        <Setter Property="FontSize" Value="11.33"/>
-        <Setter Property="Padding" Value="10,2"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Padding" Value="12,0"/>
+        <Setter Property="Height" Value="24"/>
         <Setter Property="Focusable" Value="False"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="99" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="12" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -101,13 +102,13 @@
         <Setter Property="Foreground" Value="{DynamicResource Fg2}"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontWeight" Value="Bold"/>
-        <Setter Property="Padding" Value="14,5"/>
+        <Setter Property="Padding" Value="14,6"/>
         <Setter Property="Focusable" Value="False"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="99" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="14" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -172,7 +173,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="99" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="16" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -317,7 +318,8 @@
                 <ControlTemplate TargetType="ScrollViewer">
                     <Grid>
                         <ScrollContentPresenter CanContentScroll="{TemplateBinding CanContentScroll}"/>
-                        <ScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right" Width="4" Margin="0,2,-8,2"
+                        <!-- A scrollbar's default style asks for the system width (17px); MinWidth 0 lets it stay a hairline. -->
+                        <ScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right" Width="3" MinWidth="0" Margin="0,4,-6,4"
                                    Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}"
                                    Value="{TemplateBinding VerticalOffset}"
                                    Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}">
@@ -328,7 +330,7 @@
                                             <Thumb>
                                                 <Thumb.Template>
                                                     <ControlTemplate TargetType="Thumb">
-                                                        <Border Background="{DynamicResource Fg3}" Opacity="0.5" CornerRadius="2"/>
+                                                        <Border Background="{DynamicResource Fg3}" Opacity="0.55" CornerRadius="1.5"/>
                                                     </ControlTemplate>
                                                 </Thumb.Template>
                                             </Thumb>

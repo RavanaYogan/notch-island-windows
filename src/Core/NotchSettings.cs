@@ -27,7 +27,7 @@ public sealed class NotchSettings
     };
     public static readonly IReadOnlyDictionary<string, double> PanelWidths = new Dictionary<string, double>
     {
-        ["compact"] = 600, ["standard"] = 640, ["wide"] = 720,
+        ["compact"] = 440, ["standard"] = 480, ["wide"] = 540,
     };
     public static readonly IReadOnlyDictionary<string, int> ParticleAmounts = new Dictionary<string, int>
     {
@@ -51,22 +51,29 @@ public sealed class NotchSettings
         ["panelStyle"] = "system",
         ["pillSize"] = "medium",
         ["panelWidth"] = "standard",
-        ["clock24h"] = true,
+        ["clock24h"] = false,
         ["lyrics"] = true,
         ["particles"] = true,
         ["particleAmount"] = "normal",
         ["particleSpeed"] = "normal",
         ["equalizer"] = true,
-        ["equalizerStyle"] = "bars",
+        ["equalizerStyle"] = "wave",
         ["equalizerSize"] = "medium",
         ["equalizerSpeed"] = "normal",
         ["alerts"] = true,
         ["osd"] = true,
-        ["slimOverMaximized"] = true,
+        // Win+A opens the notch's control centre in place of Windows' quick settings.
+        ["quickSettings"] = true,
+        ["slimOverMaximized"] = false,
         ["startWithWindows"] = false,
         ["githubUser"] = "",
         ["terminalShell"] = "powershell",
         ["webHome"] = "https://www.bing.com",
+        // AI plan usage: a sign-in file holding an access token, the usage address and one extra "Name: value"
+        // header. All empty by default; the usage tab only appears once they are filled in.
+        ["usageCredentials"] = "",
+        ["usageEndpoint"] = "",
+        ["usageHeader"] = "",
     };
 
     static readonly Dictionary<string, string[]> Allowed = new()
@@ -77,14 +84,14 @@ public sealed class NotchSettings
         ["panelWidth"] = PanelWidths.Keys.ToArray(),
         ["particleAmount"] = ParticleAmounts.Keys.ToArray(),
         ["particleSpeed"] = MotionSpeeds.Keys.ToArray(),
-        ["equalizerStyle"] = new[] { "bars", "pixels", "dots" },
+        ["equalizerStyle"] = new[] { "wave", "bars", "pixels", "dots" },
         ["equalizerSize"] = EqualizerSizes.Keys.ToArray(),
         ["equalizerSpeed"] = MotionSpeeds.Keys.ToArray(),
         ["terminalShell"] = new[] { "powershell", "pwsh", "cmd" },
     };
 
     // Keys the reset button leaves alone, like the GNOME version keeps the clock format.
-    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome" };
+    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader" };
 
     readonly string _directory;
     readonly string _path;

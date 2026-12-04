@@ -6,35 +6,68 @@
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="False"
         Width="880" Height="96" Left="-10000" Top="0"
         FontFamily="{StaticResource UiFont}" Foreground="#FFFFFF" FontSize="13"
-        UseLayoutRounding="True" AllowDrop="True"
+        UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
     <Grid x:Name="Stage">
         <!-- The island's black (or white) body, redrawn every animation frame. -->
         <Path x:Name="Surface"/>
 
-        <!-- The media card's blurred cover and particles, behind the content. -->
+        <!-- The media card's blurred cover, behind the content. -->
         <Grid x:Name="BackdropHost" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
 
         <!-- Every mode's content, clipped to the island's shape. -->
         <Grid x:Name="ContentHost">
-            <!-- Closed pill: live chip | time and badge | equaliser -->
+            <!-- Behind the closed pill while media is loaded: the cover itself, blown up and blurred, so the notch
+                 takes on the cover's colours. Darker at the top, brightest at the bottom centre. -->
+            <Grid x:Name="PillBackdrop" VerticalAlignment="Top" HorizontalAlignment="Center" ClipToBounds="True"
+                  Opacity="0" IsHitTestVisible="False">
+                <Rectangle x:Name="PillBackdropFill" Fill="#00000000"/>
+                <Image x:Name="PillBackdropImage" Stretch="UniformToFill" Margin="-70" RenderOptions.BitmapScalingMode="LowQuality">
+                    <Image.Effect><BlurEffect Radius="34" KernelType="Gaussian" RenderingBias="Performance"/></Image.Effect>
+                </Image>
+                <Rectangle>
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Offset="0" Color="#99000000"/>
+                            <GradientStop Offset="0.55" Color="#4D000000"/>
+                            <GradientStop Offset="1" Color="#1A000000"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+                <Rectangle>
+                    <Rectangle.Fill>
+                        <RadialGradientBrush Center="0.5,1" GradientOrigin="0.5,1" RadiusX="0.75" RadiusY="1.6">
+                            <GradientStop Offset="0" Color="#00000000"/>
+                            <GradientStop Offset="1" Color="#66000000"/>
+                        </RadialGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+            </Grid>
+
+            <!-- Closed pill: the time -->
             <Grid x:Name="CompactLayer" Height="32" VerticalAlignment="Top">
-                <StackPanel x:Name="CompactBox" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <TextBlock x:Name="CompactTime" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
-                    <Border x:Name="UnreadBadge" Background="#FF453A" CornerRadius="9" Padding="6,1" MinWidth="18"
-                            Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
-                        <TextBlock x:Name="UnreadText" FontSize="11.33" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="CompactTime" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Typography.NumeralAlignment="Tabular"/>
+            </Grid>
+
+            <!-- Closed pill while media plays: cover | title ... time | equaliser, over a glow in the cover's colour -->
+            <Grid x:Name="MediaPillLayer" Height="34" VerticalAlignment="Top" HorizontalAlignment="Center">
+                <DockPanel x:Name="MediaPillContent" LastChildFill="True" VerticalAlignment="Center">
+                    <Border x:Name="PillCover" DockPanel.Dock="Left" Width="24" Height="24" CornerRadius="7" Margin="0,0,10,0"
+                            Background="#33FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="0.8" RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform><ScaleTransform x:Name="PillCoverScale"/></Border.RenderTransform>
                     </Border>
-                </StackPanel>
-                <ContentControl x:Name="EqualizerSlot" HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False">
-                    <ContentControl.RenderTransform><TranslateTransform x:Name="EqualizerShift"/></ContentControl.RenderTransform>
-                </ContentControl>
-                <StackPanel x:Name="LiveChip" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
-                    <StackPanel.RenderTransform><TranslateTransform x:Name="LiveChipShift"/></StackPanel.RenderTransform>
-                    <TextBlock x:Name="LiveChipIcon" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,4,0"/>
-                    <TextBlock x:Name="LiveChipLabel" FontSize="12.67" FontWeight="Bold" VerticalAlignment="Center"
-                               Typography.NumeralAlignment="Tabular"/>
-                </StackPanel>
+                    <ContentControl x:Name="PillEqualizerSlot" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0" Focusable="False"/>
+                    <TextBlock x:Name="PillTime" DockPanel.Dock="Right" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center"
+                               Margin="10,0,0,0" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="PillTitle" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Grid>
+
+            <!-- One-off live events with their own entrance: charger plugged in, headphones connected -->
+            <Grid x:Name="EventLayer" VerticalAlignment="Top" HorizontalAlignment="Center">
+                <ContentControl x:Name="EventSlot" Focusable="False" VerticalAlignment="Stretch" HorizontalAlignment="Stretch"/>
             </Grid>
 
             <!-- Island alert: icon, title, detail -->
@@ -62,34 +95,21 @@
                 </DockPanel>
             </Grid>
 
-            <!-- The open panel -->
-            <Border x:Name="ExpandedLayer" HorizontalAlignment="Center" VerticalAlignment="Top" Width="640" Padding="20,8,20,18"
+            <!-- The open panel: tabs and the time above the shown tab -->
+            <Border x:Name="ExpandedLayer" HorizontalAlignment="Center" VerticalAlignment="Top" Width="480" Padding="20,8,20,16"
                     TextElement.Foreground="{DynamicResource Fg}">
                 <StackPanel>
-                    <Grid x:Name="Header" MinHeight="40">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="HomeButton" Grid.Column="0" Style="{StaticResource BareButton}" IsHitTestVisible="False"
-                                Margin="0,0,12,0" VerticalAlignment="Center" ToolTip="Home">
-                            <TextBlock x:Name="BigTime" FontFamily="{StaticResource DisplayFont}" FontSize="29.33" FontWeight="ExtraBold"
-                                       Foreground="{DynamicResource Fg}"/>
-                        </Button>
-                        <TextBlock x:Name="DateLabel" Grid.Column="1" FontSize="14" Foreground="{DynamicResource Fg2}"
-                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
-                        <StackPanel x:Name="HeaderButtons" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"/>
-                    </Grid>
+                    <DockPanel x:Name="Header" MinHeight="30" LastChildFill="False">
+                        <StackPanel x:Name="TabStrip" DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="HeaderTime" DockPanel.Dock="Right" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Fg2}" Typography.NumeralAlignment="Tabular"/>
+                    </DockPanel>
                     <Grid x:Name="BodyHost" Margin="0,8,0,0"/>
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- Header dropdowns (bell, clipboard, control centre); they hang below the header, over the panel. -->
-        <Canvas x:Name="MenuLayer"/>
-
-        <!-- An almost invisible strip that catches the pointer (and file drags) where the slim strip is too thin. -->
+        <!-- An almost invisible strip that catches the pointer where the slim strip is too thin. -->
         <Border x:Name="CatchZone" Background="#01000000" HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="Collapsed"/>
     </Grid>
 </Window>
