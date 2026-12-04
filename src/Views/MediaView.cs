@@ -72,7 +72,6 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         // Oversized so the blur's soft edges fall outside the panel instead of fading to black inside it.
         _backdropImage.Margin = new Thickness(-90);
         _backdropImage.RenderTransform = new ScaleTransform(1.2, 1.2);
-        _backdropImage.Effect = new BlurEffect { Radius = 48, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
         RenderOptions.SetBitmapScalingMode(_backdropImage, BitmapScalingMode.LowQuality);
         _backdrop.Children.Add(_backdropImage);
         _backdrop.Children.Add(_backdropShade);
@@ -364,7 +363,8 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
             _backdropImage.Source = null;
             return;
         }
-        _backdropImage.Source = cover;
+        // Blurred once per cover: a live blur under the moving progress bar was redrawn on every frame.
+        _backdropImage.Source = CoverBlur.Of(cover, 48, 640);
         double brightness = Math.Min(0.6, 0.3 / Math.Max(track.CoverLuminance, 0.01));
         _backdropShade.Opacity = Math.Max(0.4, 1 - brightness);
         _backdrop.Visibility = Visibility.Visible;

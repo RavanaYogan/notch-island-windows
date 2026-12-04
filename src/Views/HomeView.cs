@@ -123,6 +123,8 @@ public sealed class HomeView : Grid, IPanelView
         else if (!onScreen)
         {
             _tick.Stop();
+            // The session dots stop pulsing while Home is hidden.
+            SyncSessions();
         }
     }
 
@@ -183,7 +185,7 @@ public sealed class HomeView : Grid, IPanelView
         }
         foreach (var session in _agents.Sessions.Take(ListedSessions))
         {
-            var dot = AgentDot.Of(session.State, 8);
+            var dot = AgentDot.Of(session.State, 8, pulse: _active);
             dot.Margin = new Thickness(0, 0, 8, 0);
             var name = new TextBlock { Text = session.Name, FontSize = 12, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");

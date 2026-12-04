@@ -131,10 +131,18 @@ public sealed class EqualizerVisual : StackPanel
     Duration Glide => new(TimeSpan.FromMilliseconds(Math.Round(StepMs * _speed)));
     static readonly IEasingFunction Sine = new SineEase { EasingMode = EasingMode.EaseInOut };
 
+    // The glides are slow, so 30 frames a second look the same as 60 and cost half as much to draw.
+    DoubleAnimation GlideTo(double value)
+    {
+        var animation = new DoubleAnimation(value, Glide) { EasingFunction = Sine };
+        Timeline.SetDesiredFrameRate(animation, 30);
+        return animation;
+    }
+
     void To(Animatable target, DependencyProperty property, double value, bool animate)
     {
         if (animate)
-            target.BeginAnimation(property, new DoubleAnimation(value, Glide) { EasingFunction = Sine });
+            target.BeginAnimation(property, GlideTo(value));
         else
         {
             target.BeginAnimation(property, null);
@@ -145,7 +153,7 @@ public sealed class EqualizerVisual : StackPanel
     void To(UIElement target, DependencyProperty property, double value, bool animate)
     {
         if (animate)
-            target.BeginAnimation(property, new DoubleAnimation(value, Glide) { EasingFunction = Sine });
+            target.BeginAnimation(property, GlideTo(value));
         else
         {
             target.BeginAnimation(property, null);
