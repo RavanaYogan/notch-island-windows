@@ -1,6 +1,6 @@
 # Notch Island for Windows
 
-A Dynamic Islandâ€“style notch for Windows 11. A small black notch sits at the top centre of the screen and shows the
+A Dynamic Island-style notch for Windows 10 and Windows 11. A small black notch sits at the top centre of the screen and shows the
 time. Move the pointer over it and it opens into a panel with your media, notifications, clipboard history and a
 control centre. Volume, brightness, charging and headphone changes show up as small live pills.
 
@@ -31,6 +31,8 @@ It is written from scratch in C# and WPF.
 - Play/pause, previous, next and loop buttons.
 - Optional animated visualiser (wave, bars, pixels or dots) and particle backdrop.
 - A compact media pill appears in the notch while something is playing.
+- When more than one player has something on (a video in the browser and a song in a music app, or two browser
+  windows), a row of chips above the card switches between them. A dot marks a player that plays behind the one shown.
 
 **Notifications**
 - Lists Windows notifications with each app's icon.
@@ -45,6 +47,8 @@ It is written from scratch in C# and WPF.
 - Filters: All, Text, Links, Images, Files and Snippets.
 
 **Web**
+- Apps: the Spotify desktop app starts from here, or comes to the front when it is already running. When it is not
+  installed, the tile opens its download page.
 - Tiles for YT Music, YouTube and Spotify open each site in Brave as its own app window, already signed in. Without
   Brave, they open in your default browser.
 - Add any site by its address, and right-click a tile to remove it.
@@ -90,12 +94,15 @@ Each choice is shown as a picture to click and is saved at once:
 
 ## Requirements
 
-- Windows 10 (build 19041 or later) or Windows 11, 64-bit
+- Windows 10 version 2004 (build 19041) or later, or Windows 11
+- An x64, ARM64 or 32-bit (x86) PC. Any graphics card works: the notch draws in software by default (see
+  [Rendering](#rendering))
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build it
 
 ## Install
 
-1. Download `NotchIsland-v2.0.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
+1. Download the zip for your PC from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest):
+   `win-x64` for most PCs, `win-arm64` for ARM PCs (such as Snapdragon laptops), `win-x86` for 32-bit Windows 10.
 2. Extract it anywhere, for example `%LOCALAPPDATA%\Programs\NotchIsland`.
 3. Run `NotchIsland.exe`. No .NET install is needed.
 
@@ -125,7 +132,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `arrange`, `island`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `arrange`, `island`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
@@ -137,6 +144,15 @@ NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 | Log | `%LOCALAPPDATA%\notch-island\notch-island.log` (capped at 512 KB) |
 
 Everything else (clipboard history, notifications, media details) is kept in memory only.
+
+### Rendering
+
+`rendering` in the settings picks how the notch is drawn, and is read at start:
+
+- `software` (default) works the same on every PC, including old or virtual graphics and remote desktop, and uses
+  about 40% less memory. The notch is a see-through window, which Windows copies back from the graphics card on
+  every frame, so drawing it on the card gains little.
+- `gpu` draws with the graphics card.
 
 ## Privacy
 

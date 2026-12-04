@@ -87,6 +87,10 @@ public sealed class NotchSettings
         // AI agent sessions: the folder where the agent keeps one JSON state file per running session (pid, status,
         // name, cwd). Empty by default; the session dots only appear once it is set.
         ["agentSessions"] = "",
+        // How the notch is drawn. "software" works the same on every PC (old or virtual graphics, remote desktop) and
+        // uses far less memory: the see-through notch window is copied back from the graphics card on every frame
+        // anyway, so the card gains little. "gpu" draws with the graphics card. Read at start.
+        ["rendering"] = "software",
     };
 
     static readonly Dictionary<string, string[]> Allowed = new()
@@ -97,6 +101,7 @@ public sealed class NotchSettings
         ["progressStyle"] = new[] { "wave", "pixels", "comet", "shape", "simple", "hearts", "dots" },
         ["mediaBackdrop"] = new[] { "cover", "plain" },
         ["pillVisualizer"] = new[] { "pixels", "bars" },
+        ["rendering"] = new[] { "software", "gpu" },
         ["pillSize"] = PillWidths.Keys.ToArray(),
         ["panelWidth"] = PanelWidths.Keys.ToArray(),
         ["particleAmount"] = ParticleAmounts.Keys.ToArray(),
@@ -108,7 +113,7 @@ public sealed class NotchSettings
     };
 
     // Keys the reset button leaves alone, like the GNOME version keeps the clock format.
-    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader", "agentSessions" };
+    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader", "agentSessions", "rendering" };
 
     readonly string _directory;
     readonly string _path;
