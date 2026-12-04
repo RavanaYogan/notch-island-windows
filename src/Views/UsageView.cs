@@ -2,53 +2,58 @@ using System;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using NotchIsland.Core;
 using NotchIsland.Services;
-using NotchIsland.Views.Live;
 
 namespace NotchIsland.Views;
 
-// AI plan usage: a ring per limit (session, week) filled to how much is used, with when it resets.
+// AI plan usage, laid out like notch-island's AI USAGE section: a row per limit (session, week) with a slim bar
+// filled to how much is used and the percentage, with the date and time it resets under the bar. The bar turns
+// orange from 80% and red from 95%.
 public sealed class UsageView : Grid, IPanelView
 {
-    // Usage wears a warm terracotta orange of its own rather than the accent.
-    static readonly Color WarmOrange = Color.FromRgb(0xd9, 0x77, 0x57);
+    const double BarWidth = 260;
+    const double WarningPercent = 80;
+    const double CriticalPercent = 95;
+    static readonly Brush WarningBrush = Icons.BrushOf("#ff9f0a");
+    static readonly Brush CriticalBrush = Icons.BrushOf("#ff453a");
 
     readonly UsageService _usage;
-    readonly TextBlock _plan = new() { FontSize = 11.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+    readonly NotchSettings _settings;
+    readonly TextBlock _plan = new() { FontSize = 11, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
     readonly Border _planChip;
     readonly TextBlock _updated = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-    readonly UniformGrid _cards = new() { Rows = 1 };
-    readonly TextBlock _message = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(10, 18, 10, 22) };
+    readonly StackPanel _rows = new();
+    readonly TextBlock _message = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 2, 6) };
     bool _active;
 
-    public UsageView(UsageService usage)
+    public UsageView(UsageService usage, NotchSettings settings)
     {
         _usage = usage;
-        var title = new TextBlock { Text = "Plan usage", FontSize = 14, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
-        _planChip = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(8, 0, 0, 0), Child = _plan, VerticalAlignment = VerticalAlignment.Center };
+        _settings = settings;
+        var title = new TextBlock { Text = "AI USAGE", Style = (Style)Application.Current.FindResource("SectionTitle"), VerticalAlignment = VerticalAlignment.Center };
+        _planChip = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(8, 3, 0, 0), Child = _plan, VerticalAlignment = VerticalAlignment.Center };
         _planChip.SetResourceReference(Border.BackgroundProperty, "Fill2");
         _plan.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-        _updated.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+        _updated.SetResourceReference(TextBlock.ForegroundProperty, "Fg3");
         var refresh = new Button { Style = (Style)Application.Current.FindResource("DismissButton"), Content = Icons.Glyph(Icons.Reset, 11), ToolTip = "Check now" };
         refresh.Click += async (_, _) => await _usage.RefreshAsync();
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(_updated);
         right.Children.Add(refresh);
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 12) };
+        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(right, Dock.Right);
         header.Children.Add(title);
         header.Children.Add(_planChip);
         header.Children.Add(right);
 
         _message.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-        var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
+        var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 4) };
         stack.Children.Add(header);
-        stack.Children.Add(_cards);
+        stack.Children.Add(_rows);
         stack.Children.Add(_message);
         Children.Add(stack);
 
@@ -64,7 +69,7 @@ public sealed class UsageView : Grid, IPanelView
         _active = onScreen;
         if (cameOn)
         {
-            Sync(animate: true);
+            Sync(animate: !_usage.IsSample);
             _usage.RefreshIfStale();
         }
     }
@@ -75,71 +80,84 @@ public sealed class UsageView : Grid, IPanelView
         _planChip.Visibility = _plan.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _updated.Text = _usage.UpdatedAt is DateTime at ? $"Updated {NotificationsView.Ago(at)}".Replace("Updated now", "Updated just now") : "";
 
-        bool ready = _usage.State == UsageState.Ready || (_usage.Limits.Count > 0 && _usage.State != UsageState.SignInExpired);
-        _cards.Children.Clear();
+        bool ready = _usage.Limits.Count > 0 && _usage.State != UsageState.SignInExpired;
+        _rows.Children.Clear();
         if (ready)
         {
-            for (int i = 0; i < _usage.Limits.Count; i++)
-            {
-                var card = Card(_usage.Limits[i], animate);
-                // Gaps only between cards, so the outer edges line up with the header.
-                card.Margin = new Thickness(i == 0 ? 0 : 4, 0, i == _usage.Limits.Count - 1 ? 0 : 4, 0);
-                _cards.Children.Add(card);
-            }
+            foreach (var limit in _usage.Limits)
+                _rows.Children.Add(Row(limit, animate));
         }
-        _cards.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
-        _message.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        _message.Visibility = ready && _usage.State != UsageState.Failed ? Visibility.Collapsed : Visibility.Visible;
         _message.Text = _usage.State switch
         {
             UsageState.SignInExpired => "Sign-in expired. Open the app this sign-in belongs to and it renews on its own.",
+            UsageState.Failed when ready => "Could not check just now; showing the last reading.",
             UsageState.Failed => "Usage could not be checked right now.",
             UsageState.NotConfigured => "Usage is not set up.",
-            _ => "Checking usage…",
+            UsageState.Loading => "Checking usage…",
+            _ => "No usage reading yet",
         };
     }
 
-    static FrameworkElement Card(UsageLimit limit, bool animate)
+    // Name, bar, percentage, reset time: one line, the way the GNOME version lists them.
+    FrameworkElement Row(UsageLimit limit, bool animate)
     {
-        double used = Math.Clamp(limit.Percent / 100, 0, 1);
-        var ring = new RingGauge
-        {
-            Width = 66,
-            Height = 66,
-            Thickness = 6,
-            RingColor = WarmOrange,
-        };
-        var percent = new TextBlock { Text = $"{Math.Round(limit.Percent)}%", FontSize = 15, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var gauge = new Grid { Width = 66, Height = 66, Children = { ring, percent } };
-        if (animate)
-            ring.BeginAnimation(RingGauge.ProgressProperty, new DoubleAnimation(0, used, TimeSpan.FromMilliseconds(800)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        double percent = CurrentPercent(limit);
+        var name = new TextBlock { Text = limit.Label, FontSize = 12.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+
+        var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left };
+        if (percent >= CriticalPercent)
+            fill.Background = CriticalBrush;
+        else if (percent >= WarningPercent)
+            fill.Background = WarningBrush;
         else
-            ring.Progress = used;
+            fill.SetResourceReference(Border.BackgroundProperty, "Accent");
+        double width = BarWidth * Math.Clamp(percent, 0, 100) / 100;
+        if (animate)
+            fill.BeginAnimation(WidthProperty, new DoubleAnimation(0, width, TimeSpan.FromMilliseconds(700)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        else
+            fill.Width = width;
+        var track = new Border { Width = BarWidth, Height = 6, CornerRadius = new CornerRadius(3), Child = fill, VerticalAlignment = VerticalAlignment.Center };
+        track.SetResourceReference(Border.BackgroundProperty, "Track");
 
-        var label = new TextBlock { Text = limit.Label, FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 3) };
-        var resets = new TextBlock { Text = ResetText(limit.ResetsAt), FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+        var value = new TextBlock { Text = $"{Math.Round(percent)}%", FontSize = 12.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
+        System.Windows.Documents.Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
+        value.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+        string resetText = ResetText(limit.ResetsAt, _settings.GetBool("clock24h"));
+        var resets = new TextBlock { Text = resetText, FontSize = 11, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         resets.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
-        texts.Children.Add(label);
-        texts.Children.Add(resets);
+        if (resetText.Length == 0)
+            resets.Visibility = Visibility.Collapsed;
 
-        var row = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(gauge, Dock.Left);
-        row.Children.Add(gauge);
-        row.Children.Add(texts);
-        var card = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(12), Child = row };
-        card.SetResourceReference(Border.BackgroundProperty, "Card");
-        return card;
+        var row = new Grid { Margin = new Thickness(2, 0, 0, 10) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetColumn(track, 1);
+        Grid.SetColumn(value, 2);
+        Grid.SetColumn(resets, 1);
+        Grid.SetColumnSpan(resets, 2);
+        Grid.SetRow(resets, 1);
+        row.Children.Add(name);
+        row.Children.Add(track);
+        row.Children.Add(value);
+        row.Children.Add(resets);
+        return row;
     }
 
-    static string ResetText(DateTime? resetsAt)
+    // A window whose reset time has passed is empty again, whatever the last reading said.
+    static double CurrentPercent(UsageLimit limit) =>
+        limit.ResetsAt is DateTime at && at <= DateTime.Now ? 0 : limit.Percent;
+
+    // When a limit resets, as its date and time in the notch's clock format: "05 Dec, 2:30 PM" or "05 Dec, 14:30".
+    // Nothing once that time has passed.
+    public static string ResetText(DateTime? resetsAt, bool clock24h)
     {
-        if (resetsAt is not DateTime at)
+        if (resetsAt is not DateTime at || at <= DateTime.Now)
             return "";
-        var left = at - DateTime.Now;
-        if (left <= TimeSpan.Zero)
-            return "Resets now";
-        if (left.TotalHours < 24)
-            return left.TotalHours >= 1 ? $"Resets in {(int)left.TotalHours}h {left.Minutes}m" : $"Resets in {Math.Max(1, left.Minutes)}m";
-        return $"Resets {at:ddd h:mm tt}";
+        return at.ToString("dd MMM", CultureInfo.InvariantCulture) + ", " + at.ToString(clock24h ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
     }
 }

@@ -7,13 +7,24 @@ control centre. Volume, brightness, charging and headphone changes show up as sm
 This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
 It is written from scratch in C# and WPF.
 
-> Version 1.0.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
+> Version 1.1.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
 
 ## Features
 
 **Resting notch**
 - Shows the time in the middle of the notch.
 - Hides itself while a full-screen app or video is open.
+
+**Home**
+- The notch opens here on hover: a large clock and the date, your AI agent sessions and AI usage (when set up),
+  CPU and memory bars with the network speed, and your two latest notifications.
+
+**AI agent sessions** (optional, off by default)
+- Each running session gets a dot: blue and pulsing while it works, orange when it needs you, green when idle.
+- The closed notch shows a dot when any session is working or waiting for you.
+- A session that starts waiting for you, or finishes its work, pops a short alert.
+- Set `agentSessions` in the settings to the folder where your AI coding agent keeps one small JSON state file per
+  running session (`pid`, `status`, `name`, `cwd`). The files are only read on this PC; nothing is sent anywhere.
 
 **Media**
 - Shows the current track from any app that reports to Windows' media controls: cover art, title, artist and a seek bar.
@@ -23,31 +34,44 @@ It is written from scratch in C# and WPF.
 
 **Notifications**
 - Lists Windows notifications with each app's icon.
-- New notifications pop out of the notch.
+- A new notification pops the notch open for five seconds, showing the app icon, title and text.
+- Swipe a notification right to open it, or left to dismiss it (mouse, touch or a two-finger touchpad swipe).
 - Dismiss one, or clear all.
 
 **Clipboard**
-- Keeps your last 40 copied items (text, images and files) in memory, so you can copy them again.
+- Keeps your last 40 copied items (text, links, images, files and snippets of code or commands) in memory, so you
+  can copy them again.
+- Each item is a small card in a scrolling row, with a coloured header showing its type and when you copied it.
+- Filters: All, Text, Links, Images, Files and Snippets.
+
+**Web**
+- Tiles for YT Music, YouTube and Spotify open each site in Brave as its own app window, already signed in. Without
+  Brave, they open in your default browser.
+- Add any site by its address, and right-click a tile to remove it.
+- Logos are drawn by the app. Nothing is downloaded.
 
 **Control centre**
 
 Win+A opens this instead of Windows' quick settings. You can turn that off in the settings.
 - Tiles: Wi-Fi, Bluetooth, night light, studio effects, accessibility, energy saver, live captions, nearby sharing,
-  cast, project, airplane mode, mobile hotspot and dark mode.
+  cast, project, airplane mode and mobile hotspot.
+- The pencil button lets you drag the tiles into your own order. Reset puts them back.
 - Right-click a tile, or click its arrow, to open a list:
   - Wi-Fi networks
   - paired Bluetooth devices (headphones and speakers connect from there)
   - sound outputs
   - display modes
   - accessibility tools
-- Brightness and volume sliders, a sound output picker and the battery level.
+- Thin upright brightness and volume bars beside the tiles, a sound output picker and the battery level.
+- A dark and light mode switch.
 - Lock, sleep, restart and shut down.
 
 **Live pills**
 - The notch shows volume, brightness, charger and headphone changes in place of Windows' own popups.
 
 **AI usage** (optional, off by default)
-- Shows how much of an AI subscription's limits you have used.
+- Shows how much of an AI subscription's session and weekly limits you have used, with a bar for each and the date
+  and time it resets under it (for example `05 Dec, 2:30 PM`). The bar turns orange from 80% and red from 95%.
 - Only appears once you set a usage address in the settings.
 
 ## Requirements
@@ -57,7 +81,7 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
 
 ## Install
 
-1. Download `NotchIsland-v1.0.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
+1. Download `NotchIsland-v1.1.0-win-x64.zip` from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest).
 2. Extract it anywhere, for example `%LOCALAPPDATA%\Programs\NotchIsland`.
 3. Run `NotchIsland.exe`. No .NET install is needed.
 
@@ -87,7 +111,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `media`, `notifications`, `clipboard`, `usage`, `control`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `arrange`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
@@ -95,6 +119,7 @@ NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 | What | Where |
 | --- | --- |
 | Settings | `%APPDATA%\notch-island\settings.json` |
+| Web tab sites | `%APPDATA%\notch-island\sites.json` |
 | Log | `%LOCALAPPDATA%\notch-island\notch-island.log` (capped at 512 KB) |
 
 Everything else (clipboard history, notifications, media details) is kept in memory only.
@@ -111,7 +136,7 @@ exception is the AI usage tab: it is off by default and only connects to an HTTP
 src/
   App.xaml(.cs)      startup, single instance, snapshot mode
   Island/            the notch window, its motion and its modes
-  Views/             media, notifications, clipboard, control centre, usage
+  Views/             home, media, notifications, clipboard, web, control centre, usage
   Services/          media, audio, brightness, power, Wi-Fi, Bluetooth, notifications, clipboard, system popups
   Interop/           Win32 and Core Audio bindings (Wi-Fi profiles, sound outputs, Bluetooth audio)
   Core/              settings, springs, icons, logging

@@ -41,6 +41,23 @@ public sealed class UsageService : IDisposable
 
     public event Action Changed;
 
+    // Snapshot renders show made-up readings and never call the usage address.
+    public bool IsSample { get; private set; }
+
+    public void UseSample()
+    {
+        IsSample = true;
+        Plan = "pro";
+        Limits = new[]
+        {
+            new UsageLimit("Session", 34, DateTime.Now.AddHours(2.5)),
+            new UsageLimit("Weekly", 86, DateTime.Now.AddDays(3)),
+        };
+        UpdatedAt = DateTime.Now;
+        State = UsageState.Ready;
+        Changed?.Invoke();
+    }
+
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(_settings.GetString("usageCredentials")) &&
         Uri.TryCreate(_settings.GetString("usageEndpoint"), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
@@ -63,7 +80,7 @@ public sealed class UsageService : IDisposable
 
     public async Task RefreshAsync()
     {
-        if (_busy || !IsConfigured)
+        if (_busy || IsSample || !IsConfigured)
             return;
         _busy = true;
         try
@@ -145,15 +162,15 @@ public sealed class UsageService : IDisposable
                 if (percent == null)
                     continue;
                 result.Add(new UsageLimit(LabelOf(node["kind"]?.GetValue<string>() ?? node["group"]?.GetValue<string>() ?? "Limit"),
-                    percent.Value, Time(node["resets_at"])));
+                    percent.Value, ResetOf(node)));
             }
         }
         if (result.Count > 0)
             return result;
         foreach (var (key, node) in root)
         {
-            if (node is JsonObject window && Number(window["utilization"]) is double used && window.ContainsKey("resets_at"))
-                result.Add(new UsageLimit(LabelOf(key), used, Time(window["resets_at"])));
+            if (node is JsonObject window && Number(window["utilization"]) is double used && ResetKeys.Any(window.ContainsKey))
+                result.Add(new UsageLimit(LabelOf(key), used, ResetOf(window)));
         }
         return result;
     }
@@ -161,9 +178,32 @@ public sealed class UsageService : IDisposable
     static double? Number(JsonNode node) =>
         node is JsonValue value && value.TryGetValue<double>(out double number) ? number : null;
 
-    static DateTime? Time(JsonNode node) =>
-        node is JsonValue value && value.TryGetValue<string>(out var text) &&
-        DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time.LocalDateTime : null;
+    static readonly string[] ResetKeys = { "resets_at", "reset_at", "resetsAt", "resetAt" };
+
+    static DateTime? ResetOf(JsonObject node) =>
+        ResetKeys.Select(key => Time(node[key])).FirstOrDefault(time => time != null);
+
+    // An ISO date and time, or seconds (or milliseconds) since 1970.
+    static DateTime? Time(JsonNode node)
+    {
+        if (node is not JsonValue value)
+            return null;
+        if (value.TryGetValue<string>(out var text))
+        {
+            if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time))
+                return time.LocalDateTime;
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ? FromEpoch(parsed) : null;
+        }
+        return value.TryGetValue<double>(out double number) ? FromEpoch(number) : null;
+    }
+
+    static DateTime? FromEpoch(double number)
+    {
+        if (number <= 0)
+            return null;
+        long ms = (long)(number > 1e11 ? number : number * 1000);
+        return DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime;
+    }
 
     static string LabelOf(string kind) => kind switch
     {

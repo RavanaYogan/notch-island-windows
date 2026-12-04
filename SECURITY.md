@@ -21,13 +21,20 @@ The only exception is the optional **AI usage** tab:
 - Only `https://` addresses are accepted.
 - It reads the access token from a sign-in file you choose, fresh on every check.
 - It never saves, logs or refreshes that token.
-- Image renders made with `--snapshot` never run this check.
+- Image renders made with `--snapshot` never run this check. They show sample readings instead.
+
+The web tab does not connect to anything itself. It hands the site address to Brave, or to your default browser.
+
+AI agent sessions are off until you set the `agentSessions` folder. Then only the `*.json` state files in that folder
+are read, and only each session's name, folder, status and process id. Other files there are never opened, and
+nothing is sent anywhere.
 
 ## Data on disk
 
 | Data | Location | Notes |
 | --- | --- | --- |
-| Settings | `%APPDATA%\notch-island\settings.json` | Your preferences. No passwords. |
+| Settings | `%APPDATA%\notch-island\settings.json` | Your preferences, including the control centre's tile order. No passwords. |
+| Web tab sites | `%APPDATA%\notch-island\sites.json` | Names and addresses of the sites you added. |
 | Log | `%LOCALAPPDATA%\notch-island\notch-island.log` | Errors and status lines. Capped at 512 KB. |
 
 These are never written to disk:
@@ -49,7 +56,8 @@ To stand in for Windows' own controls, the app uses these Windows features:
 | Notification access | Lists and dismisses notifications. Windows asks for your permission the first time. |
 | Clipboard listener | Keeps clipboard history in memory. |
 | Wi-Fi, Bluetooth and radio APIs | The control centre's tiles and lists. |
-| Per-user registry values | Night light, nearby sharing and Start with Windows. |
+| Per-user registry values | Night light, nearby sharing, dark or light mode and Start with Windows. |
+| Agent session files (read only) | The AI session dots and alerts. |
 
 You can turn off the keyboard features in the settings (`osd`, `quickSettings`).
 

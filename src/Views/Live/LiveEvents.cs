@@ -231,60 +231,6 @@ public static class LiveEvents
         return row;
     }
 
-    public const double NotificationWidth = 440;
-    public const double NotificationHeight = 80;
-
-    // A new notification, the way a phone's island shows one: the app's tile pops in on the left, the app name and
-    // time sit above the title and one line of text, which slide in after it.
-    public static FrameworkElement Notification(string appName, ImageSource appIcon, string title, string body)
-    {
-        var tileScale = new ScaleTransform(0.4, 0.4);
-        var tile = Icons.AppTile(appIcon, 46, Icons.Glyph(Icons.Info, 20, Brushes.White));
-        tile.VerticalAlignment = VerticalAlignment.Center;
-        tile.RenderTransformOrigin = new Point(0.5, 0.5);
-        tile.RenderTransform = tileScale;
-        tile.Opacity = 0;
-
-        var grey = new SolidColorBrush(Color.FromRgb(0xa1, 0xa1, 0xa6));
-        var app = new TextBlock { Text = appName, FontSize = 11.5, Foreground = grey, TextTrimming = TextTrimming.CharacterEllipsis };
-        var now = new TextBlock { Text = "now", FontSize = 11.5, Foreground = grey, Margin = new Thickness(8, 0, 0, 0) };
-        var top = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(now, Dock.Right);
-        top.Children.Add(now);
-        top.Children.Add(app);
-        var heading = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) };
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
-        texts.Children.Add(top);
-        texts.Children.Add(heading);
-        if (!string.IsNullOrWhiteSpace(body))
-        {
-            texts.Children.Add(new TextBlock
-            {
-                Text = body.Replace('\n', ' '),
-                FontSize = 12.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xd1, 0xd1, 0xd6)),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 1, 0, 0),
-            });
-        }
-
-        var row = new DockPanel { LastChildFill = true, Margin = new Thickness(18, 4, 22, 10), VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(tile, Dock.Left);
-        row.Children.Add(tile);
-        row.Children.Add(texts);
-
-        var pop = new DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(520))
-        {
-            BeginTime = TimeSpan.FromMilliseconds(90),
-            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.6 },
-        };
-        tileScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
-        tileScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
-        tile.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { BeginTime = TimeSpan.FromMilliseconds(90) });
-        SlideIn(texts, -12, 180);
-        return row;
-    }
-
     static void SlideIn(FrameworkElement element, double from, double delayMs)
     {
         var shift = new TranslateTransform(from, 0);
