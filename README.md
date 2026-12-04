@@ -23,11 +23,17 @@ It is written from scratch in C# and WPF.
 
 **Notifications**
 - Lists Windows notifications with each app's icon.
-- New notifications pop out of the notch.
+- A new notification pops the notch open for five seconds, showing the app icon, title and text.
 - Dismiss one, or clear all.
 
 **Clipboard**
 - Keeps your last 40 copied items (text, images and files) in memory, so you can copy them again.
+
+**Web**
+- Tiles for YT Music, YouTube and Spotify open each site in Brave as its own app window, already signed in. Without
+  Brave, they open in your default browser.
+- Add any site by its address, and right-click a tile to remove it.
+- Logos are drawn by the app. Nothing is downloaded.
 
 **Control centre**
 
@@ -47,7 +53,8 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
 - The notch shows volume, brightness, charger and headphone changes in place of Windows' own popups.
 
 **AI usage** (optional, off by default)
-- Shows how much of an AI subscription's limits you have used.
+- Shows how much of an AI subscription's session and weekly limits you have used, with a bar for each and when it
+  resets. The bar turns orange from 80% and red from 95%.
 - Only appears once you set a usage address in the settings.
 
 ## Requirements
@@ -87,7 +94,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `media`, `notifications`, `clipboard`, `usage`, `control`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `media`, `notifications`, `clipboard`, `web`, `usage`, `control`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
@@ -95,6 +102,7 @@ NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 | What | Where |
 | --- | --- |
 | Settings | `%APPDATA%\notch-island\settings.json` |
+| Web tab sites | `%APPDATA%\notch-island\sites.json` |
 | Log | `%LOCALAPPDATA%\notch-island\notch-island.log` (capped at 512 KB) |
 
 Everything else (clipboard history, notifications, media details) is kept in memory only.
@@ -111,7 +119,7 @@ exception is the AI usage tab: it is off by default and only connects to an HTTP
 src/
   App.xaml(.cs)      startup, single instance, snapshot mode
   Island/            the notch window, its motion and its modes
-  Views/             media, notifications, clipboard, control centre, usage
+  Views/             media, notifications, clipboard, web, control centre, usage
   Services/          media, audio, brightness, power, Wi-Fi, Bluetooth, notifications, clipboard, system popups
   Interop/           Win32 and Core Audio bindings (Wi-Fi profiles, sound outputs, Bluetooth audio)
   Core/              settings, springs, icons, logging

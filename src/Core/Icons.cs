@@ -70,6 +70,7 @@ public static class Icons
     public const string Speed = "";
     public const string Balance = "";
     public const string Repeat = "\uE8EE";
+    public const string Globe = "\uE774";
     public const string RepeatOne = "\uE8ED";
     public const string Desktop = "";
     public const string File = "";

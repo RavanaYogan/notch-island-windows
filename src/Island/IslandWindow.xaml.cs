@@ -37,6 +37,7 @@ public partial class IslandWindow : Window, IIslandHost
     const double MediaPillMaxWidth = 400;
     const double AlertWidth = 420;
     const double AlertHeight = 60;
+    const double NotificationAlertSeconds = 5;
     const double ActivityWidth = 300;
     const double ActivityBarWidth = 110;
     const double CompactRadius = 14;
@@ -121,10 +122,12 @@ public partial class IslandWindow : Window, IIslandHost
     NotificationsView _notificationsView;
     ClipboardView _clipboardView;
     UsageView _usageView;
+    WebSitesView _webView;
     ControlCentreView _controlView;
     readonly ControlCentreService _controls;
     readonly UsageService _usage;
     readonly ClipboardService _clipboard;
+    readonly WebSites _webSites;
     readonly NotificationService _notifications;
     readonly System.Windows.Shapes.Ellipse _unreadDot = new()
     {
@@ -152,6 +155,7 @@ public partial class IslandWindow : Window, IIslandHost
         _power = new PowerService(Dispatcher);
         _clipboard = new ClipboardService(Dispatcher);
         _usage = new UsageService(settings);
+        _webSites = new WebSites(settings.ConfigDirectory);
         _controls = new ControlCentreService(Dispatcher);
         _bluetooth = new BluetoothAudioService(Dispatcher);
         Surface.Fill = _surfaceBrush;
@@ -422,10 +426,12 @@ public partial class IslandWindow : Window, IIslandHost
         AddTab("Notifications", bell, _notificationsView);
         AddTab("Media", Icons.Glyph(Icons.Music, 15), _mediaView);
         AddTab("Clipboard", Icons.Glyph(Icons.Clipboard, 15), _clipboardView);
+        _webView = new WebSitesView(this, _webSites);
+        AddTab("Web", Icons.Glyph(Icons.Globe, 15), _webView);
         // The usage tab only exists once its sign-in and address are set in the settings file.
         if (_usage.IsConfigured)
         {
-            _usageView = new UsageView(_usage);
+            _usageView = new UsageView(_usage, _settings);
             AddTab("AI usage", Icons.PathIcon(Icons.Sparkle, 15), _usageView);
             // Usage wears its own warm orange when picked, like its rings.
             _tabs[^1].Tab.Resources["Accent"] = Icons.BrushOf("#D97757");
@@ -536,7 +542,9 @@ public partial class IslandWindow : Window, IIslandHost
     public void StartServices(bool snapshot = false)
     {
         var starts = new List<Action> { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _controls.Start };
-        if (!snapshot)
+        if (snapshot)
+            _usage.UseSample();
+        else
             starts.Add(_usage.Start);
         foreach (var start in starts)
         {
@@ -572,7 +580,7 @@ public partial class IslandWindow : Window, IIslandHost
             (3, () => ShowEvent(LiveEvents.Charging(true, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
             (8, () => ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4)),
             (14, () => ShowEvent(LiveEvents.Charging(false, 0.78), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3)),
-            (19, () => ShowEvent(LiveEvents.Notification("WhatsApp", null, "Ravana", "Are you coming tonight?"), LiveEvents.NotificationWidth, LiveEvents.NotificationHeight, 5)),
+            (19, () => ShowAlert(new AlertInfo(Icons.Info, "Ravana", "Are you coming tonight?", NotificationAlertSeconds))),
         };
         foreach (var (seconds, show) in steps)
         {
@@ -1098,8 +1106,8 @@ public partial class IslandWindow : Window, IIslandHost
 
     // ---------------------------------------------------------------- Notifications
 
-    // A new notification grows the notch like a phone's island, with the sending app's tile, then it shrinks back
-    // after a few seconds. Not while the list is already on screen, or with alerts off.
+    // A new notification pops the notch open as an island alert: the app's icon, the title and one line of text,
+    // for five seconds. Not while the list is already on screen, or with alerts off.
     void OnNotificationArrived(NotificationItem item)
     {
         if (item == null || !_settings.GetBool("alerts") || !IsVisible)
@@ -1109,8 +1117,9 @@ public partial class IslandWindow : Window, IIslandHost
             _notifications.MarkAllRead();
             return;
         }
-        ShowEvent(LiveEvents.Notification(item.AppName, item.AppIcon, item.Title, item.Body),
-            LiveEvents.NotificationWidth, LiveEvents.NotificationHeight, 5);
+        string title = string.IsNullOrWhiteSpace(item.Title) ? (string.IsNullOrWhiteSpace(item.AppName) ? "Notification" : item.AppName) : item.Title;
+        string detail = string.IsNullOrWhiteSpace(item.Body) ? item.AppName : item.Body.Replace('\n', ' ');
+        ShowAlert(new AlertInfo(Icons.Info, title, detail, NotificationAlertSeconds, Image: item.AppIcon));
     }
 
     // ---------------------------------------------------------------- Clock, volume, activities
@@ -1300,9 +1309,12 @@ public partial class IslandWindow : Window, IIslandHost
                 break;
             case "charging" or "earbuds":
                 break;
+            case "alert":
+                ShowAlert(new AlertInfo(Icons.Info, "Ravana", "Are you coming tonight? Bring the tickets and the charger.", 30));
+                break;
             default:
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "clipboard" => _clipboardView, "web" => _webView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;

@@ -21,13 +21,16 @@ The only exception is the optional **AI usage** tab:
 - Only `https://` addresses are accepted.
 - It reads the access token from a sign-in file you choose, fresh on every check.
 - It never saves, logs or refreshes that token.
-- Image renders made with `--snapshot` never run this check.
+- Image renders made with `--snapshot` never run this check. They show sample readings instead.
+
+The web tab does not connect to anything itself. It hands the site address to Brave, or to your default browser.
 
 ## Data on disk
 
 | Data | Location | Notes |
 | --- | --- | --- |
 | Settings | `%APPDATA%\notch-island\settings.json` | Your preferences. No passwords. |
+| Web tab sites | `%APPDATA%\notch-island\sites.json` | Names and addresses of the sites you added. |
 | Log | `%LOCALAPPDATA%\notch-island\notch-island.log` | Errors and status lines. Capped at 512 KB. |
 
 These are never written to disk:
