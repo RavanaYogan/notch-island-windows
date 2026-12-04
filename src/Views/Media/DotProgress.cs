@@ -137,10 +137,13 @@ public sealed class DotProgress : FrameworkElement
         }
     }
 
+    static readonly TimeSpan MinFrame = TimeSpan.FromSeconds(1 / 31.0);
+
     void OnFrame(object sender, EventArgs e)
     {
         var time = ((RenderingEventArgs)e).RenderingTime;
-        if (time == _lastFrame)
+        // 30 frames a second is smooth for this slow motion and halves the redraws of the see-through window.
+        if (time == _lastFrame || (_lastFrame != TimeSpan.Zero && time - _lastFrame < MinFrame))
             return;
         double dt = _lastFrame == TimeSpan.Zero ? 0 : Math.Min(0.1, (time - _lastFrame).TotalSeconds);
         _lastFrame = time;

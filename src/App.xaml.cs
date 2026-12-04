@@ -47,6 +47,9 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Warn($"fatal: {args.ExceptionObject}");
 
         _settings = new NotchSettings();
+        // Must be set before the first window exists.
+        if (_settings.GetString("rendering") != "gpu")
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         ApplyAccent(_settings.Accent);
         if (_settings.GetBool("startWithWindows"))
             SetStartWithWindows(true);

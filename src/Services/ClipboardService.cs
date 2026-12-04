@@ -20,7 +20,36 @@ public sealed class ClipItem
     public ClipKind Kind { get; init; }
     public string Text { get; init; } = "";
     public BitmapSource Image { get; init; }
-    public BitmapSource Full { get; set; }
+
+    // The full-size picture, kept PNG-compressed: a screenshot is several times smaller that way than as raw pixels,
+    // which sit outside the .NET heap and stay until the next collection. It is decoded only to paste it back.
+    public byte[] FullPng { get; set; }
+
+    public BitmapSource Full
+    {
+        get => FullPng == null ? null : Decode(FullPng);
+        init => FullPng = value == null ? null : Encode(value);
+    }
+
+    static byte[] Encode(BitmapSource image)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    static BitmapSource Decode(byte[] png)
+    {
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = new MemoryStream(png);
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
     public IReadOnlyList<string> Files { get; init; } = Array.Empty<string>();
     public string SourceApp { get; init; } = "";
     public ImageSource SourceIcon { get; init; }
@@ -102,9 +131,8 @@ public sealed class ClipboardService
         {
             // Screenshots often arrive with an empty alpha channel; dropping alpha keeps them visible.
             var opaque = new FormatConvertedBitmap(image, PixelFormats.Bgr32, null, 0);
-            var full = new WriteableBitmap(opaque);
-            full.Freeze();
-            return new ClipItem { Kind = ClipKind.Image, Image = Thumbnail(full), Full = full, Text = $"{image.PixelWidth} × {image.PixelHeight}" };
+            opaque.Freeze();
+            return new ClipItem { Kind = ClipKind.Image, Image = Thumbnail(opaque), Full = opaque, Text = $"{image.PixelWidth} × {image.PixelHeight}" };
         }
         if (Clipboard.ContainsText())
         {
@@ -124,7 +152,7 @@ public sealed class ClipboardService
             Text = item.Text,
             Image = item.Image,
             Files = item.Files,
-            Full = item.Full,
+            FullPng = item.FullPng,
             SourceApp = source.Name,
             SourceIcon = source.Icon,
         };
@@ -135,7 +163,7 @@ public sealed class ClipboardService
             _items.RemoveRange(MaxItems, _items.Count - MaxItems);
         // Full-size pictures are kept for the latest few only; older ones paste back at thumbnail size.
         foreach (var old in _items.Where(i => i.Kind == ClipKind.Image).Skip(FullImagesKept))
-            old.Full = null;
+            old.FullPng = null;
         Changed?.Invoke();
     }
 

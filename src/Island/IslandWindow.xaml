@@ -22,9 +22,8 @@
             <Grid x:Name="PillBackdrop" VerticalAlignment="Top" HorizontalAlignment="Center" ClipToBounds="True"
                   Opacity="0" IsHitTestVisible="False">
                 <Rectangle x:Name="PillBackdropFill" Fill="#00000000"/>
-                <Image x:Name="PillBackdropImage" Stretch="UniformToFill" Margin="-70" RenderOptions.BitmapScalingMode="LowQuality">
-                    <Image.Effect><BlurEffect Radius="34" KernelType="Gaussian" RenderingBias="Performance"/></Image.Effect>
-                </Image>
+                <!-- Blurred once per cover (CoverBlur), never by a live effect: that redrew on every visualizer frame. -->
+                <Image x:Name="PillBackdropImage" Stretch="UniformToFill" Margin="-70" RenderOptions.BitmapScalingMode="LowQuality"/>
                 <Rectangle>
                     <Rectangle.Fill>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">

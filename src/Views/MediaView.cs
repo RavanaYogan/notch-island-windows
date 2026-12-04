@@ -18,7 +18,7 @@ using NotchIsland.Views.Media;
 namespace NotchIsland.Views;
 
 // The media card of the open notch: cover, title and artist, the progress line in the look picked in Appearance,
-// transport controls, volume and a tab per player. It is always dark, with the cover blurred behind it unless the
+// transport controls and volume, with a switch on top between the players when more than one has something on. It is always dark, with the cover blurred behind it unless the
 // plain background is picked.
 public sealed class MediaView : Grid, IPanelView, IDisposable
 {
@@ -51,7 +51,8 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
     readonly TextBlock _muteGlyph;
     readonly FlatSlider _volume = new(96);
     readonly StackPanel _volumeBox;
-    readonly StackPanel _playerTabs = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+    // One chip per player (a browser playing a video, a music app playing a song); the card shows the chosen one.
+    readonly WrapPanel _sources = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10), Visibility = Visibility.Collapsed };
 
     readonly Grid _backdrop = new() { IsHitTestVisible = false, ClipToBounds = true };
     readonly Image _backdropImage = new() { Stretch = Stretch.UniformToFill, RenderTransformOrigin = new Point(0.5, 0.5) };
@@ -72,7 +73,6 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         // Oversized so the blur's soft edges fall outside the panel instead of fading to black inside it.
         _backdropImage.Margin = new Thickness(-90);
         _backdropImage.RenderTransform = new ScaleTransform(1.2, 1.2);
-        _backdropImage.Effect = new BlurEffect { Radius = 48, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
         RenderOptions.SetBitmapScalingMode(_backdropImage, BitmapScalingMode.LowQuality);
         _backdrop.Children.Add(_backdropImage);
         _backdrop.Children.Add(_backdropShade);
@@ -178,12 +178,11 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         SetColumn(controls, 1);
-        SetColumn(_playerTabs, 2);
         bottomRow.Children.Add(_volumeBox);
         bottomRow.Children.Add(controls);
-        bottomRow.Children.Add(_playerTabs);
 
         var stack = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        stack.Children.Add(_sources);
         stack.Children.Add(trackRow);
         stack.Children.Add(progressRow);
         stack.Children.Add(bottomRow);
@@ -364,7 +363,8 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
             _backdropImage.Source = null;
             return;
         }
-        _backdropImage.Source = cover;
+        // Blurred once per cover: a live blur under the moving progress bar was redrawn on every frame.
+        _backdropImage.Source = CoverBlur.Of(cover, 48, 640);
         double brightness = Math.Min(0.6, 0.3 / Math.Max(track.CoverLuminance, 0.01));
         _backdropShade.Opacity = Math.Max(0.4, 1 - brightness);
         _backdrop.Visibility = Visibility.Visible;
@@ -374,30 +374,63 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
     void SyncPlayerTabs()
     {
         var players = _media.Players;
-        _playerTabs.Children.Clear();
+        _sources.Children.Clear();
+        _sources.Visibility = players.Count < 2 ? Visibility.Collapsed : Visibility.Visible;
         if (players.Count < 2)
             return;
         foreach (var player in players)
+            _sources.Children.Add(SourceChip(player, players));
+    }
+
+    // The app's icon and name; two players from one app (two browser windows) are told apart by what they play.
+    FrameworkElement SourceChip(MediaTrack player, IReadOnlyList<MediaTrack> players)
+    {
+        bool shown = player.SessionId == _media.Current?.SessionId;
+        bool sameApp = players.Count(p => p.AppName == player.AppName) > 1;
+        FrameworkElement icon = player.AppIcon != null
+            ? new Image { Source = player.AppIcon, Width = 14, Height = 14 }
+            : Icons.Glyph(Icons.Music, 11, Brushes.White);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        var label = new TextBlock
         {
-            bool shown = player.SessionId == _media.Current?.SessionId;
-            FrameworkElement icon = player.AppIcon != null
-                ? new Image { Source = player.AppIcon, Width = 14, Height = 14 }
-                : Icons.Glyph(Icons.Music, 12, Brushes.White);
-            var tab = new Button
-            {
-                Style = (Style)Application.Current.FindResource("IconButton"),
-                Width = 26,
-                Height = 26,
-                Margin = new Thickness(6, 0, 0, 0),
-                Content = icon,
-                ToolTip = player.AppName,
-                Opacity = shown ? 1 : 0.6,
-                Background = new SolidColorBrush(Color.FromArgb(shown ? (byte)72 : (byte)20, 255, 255, 255)),
-            };
-            string id = player.SessionId;
-            tab.Click += (_, _) => _media.Choose(id);
-            _playerTabs.Children.Add(tab);
-        }
+            Text = sameApp || string.IsNullOrWhiteSpace(player.AppName) ? player.Title : player.AppName,
+            FontSize = 11.5,
+            FontWeight = shown ? FontWeights.Bold : FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            MaxWidth = 150,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0),
+        };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, label } };
+        // A player playing behind the shown one gets a small dot.
+        if (player.IsPlaying && !shown)
+            content.Children.Add(new Ellipse { Width = 5, Height = 5, Fill = Brushes.White, Opacity = 0.75, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        byte rest = shown ? (byte)64 : (byte)22;
+        var chip = new Border
+        {
+            Height = 24,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(7, 0, 10, 0),
+            Margin = new Thickness(0, 0, 6, 0),
+            Background = new SolidColorBrush(Color.FromArgb(rest, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(shown ? (byte)90 : (byte)0, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Opacity = shown ? 1 : 0.8,
+            Child = content,
+            Cursor = System.Windows.Input.Cursors.Hand,
+            ToolTip = string.IsNullOrWhiteSpace(player.Title) ? player.AppName : $"{player.AppName}: {player.Title}",
+        };
+        chip.MouseEnter += (_, _) => chip.Background = new SolidColorBrush(Color.FromArgb((byte)(rest + 24), 255, 255, 255));
+        chip.MouseLeave += (_, _) => chip.Background = new SolidColorBrush(Color.FromArgb(rest, 255, 255, 255));
+        string id = player.SessionId;
+        chip.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (!shown)
+                _media.Choose(id);
+        };
+        return chip;
     }
 
     // Switching players slides the card in from the side.

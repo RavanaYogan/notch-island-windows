@@ -11,8 +11,9 @@ using NotchIsland.Services;
 
 namespace NotchIsland.Views;
 
-// The web tab: a tile per site, opened in Brave as its own app window with the profile's sign-ins. A right-click
-// on a tile offers to remove it; the dashed tile adds a site by its address.
+// The web tab: desktop apps on top (started, or brought to the front when running), then a tile per site, opened in
+// Brave as its own app window with the profile's sign-ins. A right-click on a site offers to remove it; the dashed
+// tile adds a site by its address.
 public sealed class WebSitesView : Grid, IPanelView
 {
     static readonly Color[] LetterColors =
@@ -24,6 +25,7 @@ public sealed class WebSitesView : Grid, IPanelView
     readonly IIslandHost _host;
     readonly WebSites _sites;
     readonly UniformGrid _grid = new() { Columns = 3 };
+    readonly UniformGrid _appGrid = new() { Columns = 3, Margin = new Thickness(0, 0, 0, 14) };
     readonly StackPanel _form = new() { Margin = new Thickness(0, 10, 0, 0) };
     readonly TextBlock _footer = new() { FontSize = 11.5, Margin = new Thickness(2, 12, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
     bool _adding, _hasFocus;
@@ -33,12 +35,15 @@ public sealed class WebSitesView : Grid, IPanelView
     {
         _host = host;
         _sites = sites;
+        var appsTitle = new TextBlock { Text = "APPS", Style = (Style)Application.Current.FindResource("SectionTitle"), Margin = new Thickness(2, 0, 0, 8) };
         var title = new TextBlock { Text = "SITES", Style = (Style)Application.Current.FindResource("SectionTitle"), Margin = new Thickness(2, 0, 0, 8) };
         _footer.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
         _footer.Text = WebSites.HasBrave
             ? "Opens in Brave as its own window, already signed in."
             : "Opens in your default browser.";
         var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
+        stack.Children.Add(appsTitle);
+        stack.Children.Add(_appGrid);
         stack.Children.Add(title);
         stack.Children.Add(_grid);
         stack.Children.Add(_form);
@@ -46,12 +51,16 @@ public sealed class WebSitesView : Grid, IPanelView
         Children.Add(stack);
         _sites.Changed += Render;
         Render();
+        RenderApps();
     }
 
     public double? PreferredWidth => null;
 
     public void SetActive(bool onScreen)
     {
+        // Installed and running change while the notch is closed.
+        if (onScreen)
+            RenderApps();
         if (!onScreen && _adding)
         {
             _adding = false;
@@ -82,24 +91,32 @@ public sealed class WebSitesView : Grid, IPanelView
         return tile;
     }
 
+    void RenderApps()
+    {
+        _appGrid.Children.Clear();
+        var apps = DesktopApps.All();
+        int i = 0;
+        foreach (var app in apps)
+            _appGrid.Children.Add(Place(AppTile(app), i++, apps.Count));
+    }
+
     // ---------------------------------------------------------------- Tiles
 
-    FrameworkElement SiteTile(WebSite site)
+    // A card with the logo, a name and a line under it, washed in the brand's colour from the left.
+    static (Border Tile, ScaleTransform Press, TextBlock Line) Card(WebSite look, string line)
     {
-        Color tint = TintOf(site);
-        var name = new TextBlock { Text = site.Name, FontSize = 12.5, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
+        Color tint = TintOf(look);
+        var name = new TextBlock { Text = look.Name, FontSize = 12.5, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
         name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
-        var host = new TextBlock { Text = site.Host, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
-        host.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0), Children = { name, host } };
-        var logo = Logo(site, 32);
+        var sub = new TextBlock { Text = line, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+        sub.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0), Children = { name, sub } };
+        var logo = Logo(look, 32);
         logo.Margin = new Thickness(10, 0, 0, 0);
         var row = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(logo, Dock.Left);
         row.Children.Add(logo);
         row.Children.Add(texts);
-
-        // The site's colour washes in from the left over the card.
         var wash = new Border
         {
             CornerRadius = new CornerRadius(14),
@@ -113,11 +130,43 @@ public sealed class WebSitesView : Grid, IPanelView
             CornerRadius = new CornerRadius(14),
             Child = wash,
             Cursor = Cursors.Hand,
-            ToolTip = site.Url,
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = press,
         };
         tile.SetResourceReference(Border.BackgroundProperty, "Card");
+        return (tile, press, sub);
+    }
+
+    FrameworkElement AppTile(DesktopApp app)
+    {
+        bool running = app.Installed && DesktopApps.IsRunning(app);
+        var (tile, press, _) = Card(new WebSite(app.Name, "", app.Kind), !app.Installed ? "Get the app" : running ? "Running" : "Desktop app");
+        tile.ToolTip = app.Installed ? $"Open the {app.Name} app" : $"{app.Name} is not installed: opens its download page";
+        tile.MouseEnter += (_, _) => tile.SetResourceReference(Border.BackgroundProperty, "CardHover");
+        tile.MouseLeave += (_, _) =>
+        {
+            tile.SetResourceReference(Border.BackgroundProperty, "Card");
+            Press(press, false);
+        };
+        tile.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            Press(press, true);
+        };
+        tile.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            Press(press, false);
+            DesktopApps.Open(app);
+            _host.Collapse();
+        };
+        return tile;
+    }
+
+    FrameworkElement SiteTile(WebSite site)
+    {
+        var (tile, press, host) = Card(site, site.Host);
+        tile.ToolTip = site.Url;
         bool removing = false;
         void Paint(bool hover)
         {

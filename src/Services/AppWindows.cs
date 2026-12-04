@@ -69,7 +69,7 @@ public static class AppWindows
             if (SendMessageTimeout(hwnd, WM_GETICON, (IntPtr)ICON_BIG, IntPtr.Zero, SMTO_ABORTIFHUNG, 60, out var big) != IntPtr.Zero)
                 icon = big;
             if (icon == IntPtr.Zero)
-                icon = GetClassLongPtr(hwnd, GCLP_HICON);
+                icon = IntPtr.Size == 8 ? GetClassLongPtr(hwnd, GCLP_HICON) : (IntPtr)GetClassLong(hwnd, GCLP_HICON);
             if (icon != IntPtr.Zero)
             {
                 var source = Imaging.CreateBitmapSourceFromHIcon(icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
@@ -124,5 +124,7 @@ public static class AppWindows
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+    // 64-bit Windows only has the Ptr form; 32-bit Windows only the plain one.
     [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] static extern IntPtr GetClassLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "GetClassLongW")] static extern uint GetClassLong(IntPtr hwnd, int index);
 }
