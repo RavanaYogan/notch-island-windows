@@ -1,6 +1,7 @@
 using System;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using NotchIsland.Core;
 using NotchIsland.Interop;
 
 namespace NotchIsland.Services;
@@ -65,11 +66,18 @@ public sealed class ScreenWatcher : IDisposable
     public void Check()
     {
         bool fullscreen = false, maximized = false;
+        string detail = "";
         try
         {
-            if (Native.SHQueryUserNotificationState(out int state) == 0 &&
-                (state == Native.QUNS_RUNNING_D3D_FULL_SCREEN || state == Native.QUNS_PRESENTATION_MODE))
-                fullscreen = true;
+            bool busy = false;
+            if (Native.SHQueryUserNotificationState(out int state) == 0)
+            {
+                detail = $"state={state}";
+                if (state == Native.QUNS_RUNNING_D3D_FULL_SCREEN || state == Native.QUNS_PRESENTATION_MODE)
+                    fullscreen = true;
+                // Windows' own word that a fullscreen app (such as a browser playing a fullscreen video) is in front.
+                busy = state == Native.QUNS_BUSY;
+            }
 
             var foreground = Native.GetForegroundWindow();
             if (foreground != IntPtr.Zero && foreground != _ownWindow && !IsShellWindow(foreground) &&
@@ -81,11 +89,17 @@ public sealed class ScreenWatcher : IDisposable
                 if (onPrimary)
                 {
                     // A maximised window overhangs the screen by its resize border, so with an auto-hidden taskbar
-                    // it covers the whole monitor too; only a window that is not maximised counts as fullscreen.
-                    if (Native.IsZoomed(foreground))
-                        maximized = rect.Top <= primary.Top + 8;
-                    else if (rect.Left <= primary.Left && rect.Top <= primary.Top && rect.Right >= primary.Right && rect.Bottom >= primary.Bottom)
+                    // it covers the whole monitor too. But a maximised browser that goes fullscreen for a video stays
+                    // marked maximised: it counts as fullscreen when it fits the monitor exactly, with no overhang,
+                    // or when Windows reports a fullscreen app.
+                    bool zoomed = Native.IsZoomed(foreground);
+                    bool covers = rect.Left <= primary.Left && rect.Top <= primary.Top && rect.Right >= primary.Right && rect.Bottom >= primary.Bottom;
+                    bool exact = rect.Left == primary.Left && rect.Top == primary.Top && rect.Right == primary.Right && rect.Bottom == primary.Bottom;
+                    detail += $" zoomed={zoomed} covers={covers} exact={exact}";
+                    if (covers && (!zoomed || exact || busy))
                         fullscreen = true;
+                    else if (zoomed)
+                        maximized = rect.Top <= primary.Top + 8;
                 }
             }
         }
@@ -96,6 +110,8 @@ public sealed class ScreenWatcher : IDisposable
             return;
         IsFullscreen = fullscreen;
         IsMaximizedUnder = maximized;
+        // Only the window's shape and Windows' fullscreen state are logged, nothing about what it shows.
+        Log.Info($"screen: fullscreen={fullscreen} maximized={maximized} ({detail})");
         Changed?.Invoke();
     }
 
