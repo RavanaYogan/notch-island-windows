@@ -19,6 +19,8 @@ namespace NotchIsland.Services.Media;
 public sealed class MediaTrack
 {
     public string SessionId { get; init; }
+    // The app behind the session, as Windows' media controls name it.
+    public string Aumid { get; init; }
     public string AppName { get; init; } = "";
     public ImageSource AppIcon { get; init; }
     public string Title { get; init; } = "";
@@ -327,6 +329,7 @@ public sealed class MediaService : IDisposable
             entry.Track = new MediaTrack
             {
                 SessionId = id,
+                Aumid = entry.Aumid,
                 AppName = app.Name,
                 AppIcon = app.Icon,
                 Title = title,
@@ -439,7 +442,7 @@ public sealed class MediaService : IDisposable
             // Answer the click at once; the player's own update follows.
             await Optimistic(entry, t => new MediaTrack
             {
-                SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
+                SessionId = t.SessionId, Aumid = t.Aumid, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
                 Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = !t.IsPlaying, Position = t.CurrentPosition,
                 Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
                 LastPlayedAt = DateTime.UtcNow, CanLoop = t.CanLoop, Looping = t.Looping, LoopByNotch = t.LoopByNotch,
@@ -492,7 +495,7 @@ public sealed class MediaService : IDisposable
                 return;
             await Optimistic(entry, t => new MediaTrack
             {
-                SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
+                SessionId = t.SessionId, Aumid = t.Aumid, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
                 Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = t.IsPlaying, Position = position,
                 Duration = t.Duration, PositionAt = DateTime.UtcNow, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
                 LastPlayedAt = t.LastPlayedAt, CanLoop = t.CanLoop, Looping = t.Looping, LoopByNotch = t.LoopByNotch,
@@ -523,7 +526,7 @@ public sealed class MediaService : IDisposable
             var t = entry.Track;
             entry.Track = new MediaTrack
             {
-                SessionId = t.SessionId, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
+                SessionId = t.SessionId, Aumid = t.Aumid, AppName = t.AppName, AppIcon = t.AppIcon, Title = t.Title, Artist = t.Artist, Album = t.Album,
                 Cover = t.Cover, Tint = t.Tint, Glow = t.Glow, CoverLuminance = t.CoverLuminance, IsPlaying = t.IsPlaying, Position = t.Position,
                 Duration = t.Duration, PositionAt = t.PositionAt, CanPrevious = t.CanPrevious, CanNext = t.CanNext, CanSeek = t.CanSeek,
                 LastPlayedAt = t.LastPlayedAt, CanLoop = t.CanLoop, Looping = on, LoopByNotch = entry.NotchLoop,

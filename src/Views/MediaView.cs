@@ -87,6 +87,17 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _cover.Child = _coverPlaceholder;
         _cover.RenderTransformOrigin = new Point(0.5, 0.5);
         _cover.RenderTransform = _coverPop;
+        // Clicking the cover goes to where it plays: the browser window with the video, or the music app.
+        _cover.Cursor = System.Windows.Input.Cursors.Hand;
+        _cover.MouseLeftButtonUp += (_, e) =>
+        {
+            var track = _media.Current;
+            if (track == null)
+                return;
+            e.Handled = true;
+            if (PlayerWindow.Show(track.Aumid, track.Title))
+                _host.Collapse();
+        };
         RenderOptions.SetBitmapScalingMode(_cover, BitmapScalingMode.HighQuality);
         _badgeGlyph = Icons.Glyph(Icons.Music, 12, Brushes.White);
         _badge = new Border
@@ -280,6 +291,7 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _cardEqualizer.IsPlaying = has && track.IsPlaying && _active;
         _cardEqualizer.Visibility = has && track.IsPlaying && _host.Settings.GetBool("equalizer") ? Visibility.Visible : Visibility.Hidden;
 
+        _cover.ToolTip = has && !string.IsNullOrWhiteSpace(track.AppName) ? $"Go to {track.AppName}" : null;
         SyncBadge(track);
         SyncCover(track);
         SyncPlayerTabs();

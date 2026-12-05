@@ -33,6 +33,7 @@ It is written from scratch in C# and WPF.
 **Media**
 - Shows the current track from any app that reports to Windows' media controls: cover art, title, artist and a seek bar.
 - Play/pause, previous, next and loop buttons.
+- Click the cover to go to where it plays: the browser window with the video, or the music app.
 - Optional animated visualiser (wave, bars, pixels or dots) and particle backdrop.
 - A compact media pill appears in the notch while something is playing.
 - When more than one player has something on (a video in the browser and a song in a music app, or two browser
