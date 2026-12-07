@@ -455,9 +455,23 @@ public partial class IslandWindow : Window, IIslandHost
             Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     }
 
+    // Over a fullscreen app the notch steps aside. While media plays (a fullscreen video, or music behind a game) it
+    // stays as a thin strip that opens on hover, like the first version did; otherwise it hides. A short pause, such
+    // as the gap between two videos, keeps the strip so it does not flicker away and back.
+    static readonly TimeSpan StripGrace = TimeSpan.FromSeconds(8);
+
+    bool FullscreenStrip => _screen != null && _screen.IsFullscreen && _media.Current is MediaTrack track
+        && (track.IsPlaying || DateTime.UtcNow - track.LastPlayedAt < StripGrace);
+
+    // Pop-ups (alerts, charger and headphone events) wait while a fullscreen video plays; volume and brightness
+    // still show, as they answer a key just pressed.
+    bool CanPop => IsVisible && !FullscreenStrip;
+
+    readonly DispatcherTimer _stripCheck = new() { Interval = StripGrace + TimeSpan.FromSeconds(1) };
+
     void OnScreenChanged()
     {
-        bool hide = _screen.IsFullscreen && _mode != Mode.Expanded;
+        bool hide = _screen.IsFullscreen && _mode != Mode.Expanded && !FullscreenStrip;
         if (hide && IsVisible)
             Hide();
         else if (!hide && !IsVisible)
@@ -584,12 +598,12 @@ public partial class IslandWindow : Window, IIslandHost
         _brightness.Changed += level => Dispatcher.BeginInvoke(() => OnBrightnessChanged(level));
         _power.PluggedChanged += plugged =>
         {
-            if (_settings.GetBool("alerts") && IsVisible)
+            if (_settings.GetBool("alerts") && CanPop)
                 ShowEvent(LiveEvents.Charging(plugged, _power.Level), LiveEvents.ChargeWidth, LiveEvents.ChargeHeight, 3);
         };
         _bluetooth.Connected += device =>
         {
-            if (_settings.GetBool("alerts") && IsVisible)
+            if (_settings.GetBool("alerts") && CanPop)
                 ShowEvent(LiveEvents.DeviceConnected(device.Name, device.Battery), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4);
         };
     }
@@ -671,6 +685,8 @@ public partial class IslandWindow : Window, IIslandHost
     {
         if (_hasActivity)
             return Mode.Activity;
+        if (FullscreenStrip)
+            return Mode.Slim;
         if (_hasEvent)
             return Mode.Event;
         if (_hasAlert)
@@ -1138,6 +1154,13 @@ public partial class IslandWindow : Window, IIslandHost
         {
             _mediaGrace.Start();
         }
+        if (_screen != null && _screen.IsFullscreen)
+        {
+            OnScreenChanged();
+            // A pause ends the strip once its grace has passed, with no further word from the player.
+            _stripCheck.Stop();
+            _stripCheck.Start();
+        }
         if (_mode is Mode.Compact or Mode.Slim or Mode.Media)
             SetMode(RestingMode());
         SyncPillEqualizer();
@@ -1240,7 +1263,7 @@ public partial class IslandWindow : Window, IIslandHost
     // for five seconds. Not while the list is already on screen, or with alerts off.
     void OnNotificationArrived(NotificationItem item)
     {
-        if (item == null || !_settings.GetBool("alerts") || !IsVisible)
+        if (item == null || !_settings.GetBool("alerts") || !CanPop)
             return;
         if (_mode == Mode.Expanded && _shownView == _notificationsView)
         {
@@ -1287,6 +1310,12 @@ public partial class IslandWindow : Window, IIslandHost
                 _switchWheel += direction * 120;
                 StepApps(direction, fresh: false);
             }
+        };
+        _stripCheck.Tick += (_, _) =>
+        {
+            _stripCheck.Stop();
+            if (_screen != null && _screen.IsFullscreen)
+                OnScreenChanged();
         };
         _release.Tick += (_, _) =>
         {
@@ -1366,7 +1395,7 @@ public partial class IslandWindow : Window, IIslandHost
     // Like notch-island: a session that starts waiting for you, or finishes its work, pops an alert.
     void OnAgentStateChanged(AgentSession session, AgentState before)
     {
-        if (!_settings.GetBool("alerts") || !IsVisible)
+        if (!_settings.GetBool("alerts") || !CanPop)
             return;
         if (session.State == AgentState.Waiting)
             ShowAlert(new AlertInfo(Icons.Warning, $"{session.Name} needs you", session.Label, NotificationAlertSeconds, IconBrush: StateColors.Waiting));
