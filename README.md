@@ -1,8 +1,11 @@
 # Notch Island for Windows
 
-A Dynamic Island-style notch for Windows 10 and Windows 11. A small black notch sits at the top centre of the screen and shows the
-time. Move the pointer over it and it opens into a panel with your media, notifications, clipboard history and a
-control centre. Volume, brightness, charging and headphone changes show up as small live pills.
+**A free, open-source Dynamic Island and notch app for Windows 10 and Windows 11.** A free alternative to OpenPixel
+and Notch Pixel, under the MIT license, with no account, no telemetry and no paid tier.
+
+A small black notch sits at the top centre of the screen and shows the time. Move the pointer over it and it opens
+into a panel with your media, notifications, clipboard history and a control centre. Volume, brightness, charging
+and headphone changes show up as small live pills, like the iPhone's Dynamic Island and the MacBook notch.
 
 This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
 It is written from scratch in C# and WPF.
@@ -13,7 +16,8 @@ It is written from scratch in C# and WPF.
 
 **Resting notch**
 - Shows the time in the middle of the notch.
-- Hides itself while a full-screen app or video is open.
+- Over a full-screen video it shrinks to a thin strip at the top edge while media plays; hover over the strip to
+  open it. Over other full-screen apps and games it hides.
 
 **Home**
 - The notch opens here on hover: a large clock and the date, your AI agent sessions and AI usage (when set up),
@@ -29,6 +33,7 @@ It is written from scratch in C# and WPF.
 **Media**
 - Shows the current track from any app that reports to Windows' media controls: cover art, title, artist and a seek bar.
 - Play/pause, previous, next and loop buttons.
+- Click the cover to go to where it plays: the browser window with the video, or the music app.
 - Optional animated visualiser (wave, bars, pixels or dots) and particle backdrop.
 - A compact media pill appears in the notch while something is playing.
 - When more than one player has something on (a video in the browser and a song in a music app, or two browser
@@ -91,6 +96,21 @@ Each choice is shown as a picture to click and is saved at once:
 - Shows how much of an AI subscription's session and weekly limits you have used, with a bar for each and the date
   and time it resets under it (for example `05 Dec, 2:30 PM`). The bar turns orange from 80% and red from 95%.
 - Only appears once you set a usage address in the settings.
+
+## Looking for an alternative to OpenPixel or Notch Pixel?
+
+Notch Island gives Windows a notch like the MacBook's and the iPhone's Dynamic Island, and it is free and open
+source:
+
+- **Free and MIT-licensed:** use it, change it and share it. There is no paid tier and no licence key.
+- **Private:** everything runs on your PC. No account, no telemetry, no cloud.
+- **Light:** about 64 MB of memory, and it draws in software so it works on any graphics card.
+- **Runs everywhere:** Windows 10 (2004 and later) and Windows 11, on x64, ARM64 and 32-bit PCs.
+- **Full-featured:** media controls with a player switch, notifications you can swipe away, clipboard history, a
+  control centre that replaces Win+A, an app switcher, live volume and brightness pills, and Appearance options.
+
+Notch Island is an independent project. It is not affiliated with, endorsed by or based on OpenPixel or Notch
+Pixel; those names belong to their owners and are mentioned here only to help people find an alternative.
 
 ## Requirements
 
