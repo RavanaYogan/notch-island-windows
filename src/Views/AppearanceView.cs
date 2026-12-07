@@ -19,6 +19,7 @@ public sealed class AppearanceView : Grid, IPanelView
 
     readonly NotchSettings _settings;
     readonly List<(string Key, string Value, Border Frame, TextBlock Label)> _choices = new();
+    readonly ToggleSwitch _startup;
 
     public AppearanceView(NotchSettings settings)
     {
@@ -53,13 +54,25 @@ public sealed class AppearanceView : Grid, IPanelView
         lastRow.Children.Add(visualizer);
         progress.Margin = new Thickness(0, 8, 0, 0);
 
+        _startup = new ToggleSwitch(_settings.GetBool("startWithWindows"));
+        _startup.Toggled += on => _settings.Set("startWithWindows", on);
+        var startup = SwitchRow("Start with Windows", "Open the notch on its own when you sign in to Windows.", _startup);
+        startup.Margin = new Thickness(0, 8, 0, 0);
+
         var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
         stack.Children.Add(shape);
         stack.Children.Add(progress);
         stack.Children.Add(lastRow);
+        stack.Children.Add(startup);
         Children.Add(stack);
 
-        _settings.Changed += _ => SyncChoices();
+        _settings.Changed += key =>
+        {
+            SyncChoices();
+            // The tray menu can change it too.
+            if (key == "startWithWindows")
+                _startup.IsOn = _settings.GetBool("startWithWindows");
+        };
         SyncChoices();
     }
 
@@ -87,6 +100,23 @@ public sealed class AppearanceView : Grid, IPanelView
             Padding = new Thickness(12, 10, 12, 10),
             Child = new StackPanel { Children = { name, about, grid } },
         };
+        group.SetResourceReference(Border.BackgroundProperty, "Card");
+        return group;
+    }
+
+    // A group with an on/off switch at its right instead of pictures to pick from.
+    static Border SwitchRow(string title, string description, ToggleSwitch toggle)
+    {
+        var name = new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeights.Bold };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+        var about = new TextBlock { Text = description, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+        about.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+        toggle.Margin = new Thickness(12, 0, 0, 0);
+        var row = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(toggle, Dock.Right);
+        row.Children.Add(toggle);
+        row.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, about } });
+        var group = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 10, 12, 10), Child = row };
         group.SetResourceReference(Border.BackgroundProperty, "Card");
         return group;
     }
