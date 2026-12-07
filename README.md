@@ -83,6 +83,7 @@ Each choice is shown as a picture to click and is saved at once:
   Hearts.
 - Background: the cover's colours behind the music card, or the plain surface.
 - Visualizer: pixels or bars beside the artwork on the media pill.
+- Start with Windows: an on/off switch that opens the notch when you sign in. The tray menu has the same option.
 
 **App switcher** (beside the control centre's icon)
 - Scroll over it to step through your open apps, front to back. Each one comes to the front as it comes up, with
