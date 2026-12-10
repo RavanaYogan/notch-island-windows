@@ -195,6 +195,12 @@ public partial class App : Application
         var title = new Forms.ToolStripMenuItem("Notch Island") { Enabled = false };
         var startup = new Forms.ToolStripMenuItem("Start with Windows") { Checked = _settings.GetBool("startWithWindows"), CheckOnClick = true };
         startup.CheckedChanged += (_, _) => _settings.Set("startWithWindows", startup.Checked);
+        // The Appearance tab's switch can change it too.
+        _settings.Changed += key =>
+        {
+            if (key == "startWithWindows" && startup.Checked != _settings.GetBool("startWithWindows"))
+                startup.Checked = _settings.GetBool("startWithWindows");
+        };
         var settingsFolder = new Forms.ToolStripMenuItem("Open settings folder");
         settingsFolder.Click += (_, _) =>
         {
