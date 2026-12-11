@@ -125,10 +125,6 @@ public partial class IslandWindow : Window, IIslandHost
     readonly PerformanceModeService _performance;
     ToggleButton _armour;
     PerformanceMenu _modeMenu;
-    // The battery at the closed notch's right end; the notch grows by CompactBatteryRoom to make room for it.
-    BatteryBadge _compactBattery;
-    const double CompactBatteryRoom = 36;
-    const double CompactEndPadding = 14;
     readonly BluetoothAudioService _bluetooth;
     DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
     bool _mediaPillWanted;
@@ -201,8 +197,6 @@ public partial class IslandWindow : Window, IIslandHost
         _notifications = new NotificationService(Dispatcher);
         _power = new PowerService(Dispatcher);
         _performance = new PerformanceModeService(Dispatcher, settings);
-        _compactBattery = new BatteryBadge(_power, small: true) { HorizontalAlignment = HorizontalAlignment.Center };
-        _compactBattery.Synced += SyncCompactBattery;
         _clipboard = new ClipboardService(Dispatcher);
         _usage = new UsageService(settings);
         _webSites = new WebSites(settings.ConfigDirectory);
@@ -210,7 +204,6 @@ public partial class IslandWindow : Window, IIslandHost
         _bluetooth = new BluetoothAudioService(Dispatcher);
         _agents = new AgentSessions(Dispatcher, settings);
         CompactLayer.Children.Add(_agentDot);
-        CompactLayer.Children.Add(_compactBattery);
         Surface.Fill = _surfaceBrush;
         Stage.RenderTransform = _stageShift;
         Stage.Children.Insert(0, _gapCatcher);
@@ -531,6 +524,7 @@ public partial class IslandWindow : Window, IIslandHost
         _shownView = _homeView;
         _homeView.Visibility = Visibility.Visible;
         _homeView.Opacity = 1;
+        HeaderTime.Visibility = Visibility.Collapsed;
     }
 
     // Tabs are round icon buttons; the shown one wears the accent. They sit a little tighter than the header's other
@@ -842,23 +836,8 @@ public partial class IslandWindow : Window, IIslandHost
         Retarget();
     }
 
-    // The closed notch: the chosen pill size, wider when it carries the battery.
-    double CompactWidth => NotchSettings.PillWidths[_settings.GetString("pillSize")]
-        + (_compactBattery != null && _compactBattery.Visibility == Visibility.Visible ? CompactBatteryRoom : 0);
-
-    // Centred in the window like the notch, then moved to the notch's right end.
-    void SyncCompactBattery()
-    {
-        if (_compactBattery == null)
-            return;
-        _compactBattery.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double half = _compactBattery.DesiredSize.Width / 2;
-        _compactBattery.Margin = new Thickness(2 * (CompactWidth / 2 - half - CompactEndPadding), 0, 0, 0);
-        if (_agents != null)
-            SyncAgentDot();
-        if (_mode is Mode.Compact)
-            Retarget();
-    }
+    // The closed notch shows only the time, at the chosen pill size.
+    double CompactWidth => NotchSettings.PillWidths[_settings.GetString("pillSize")];
 
     (double Width, double Height, double Radius, double Ear) TargetOf(Mode mode)
     {
@@ -1125,6 +1104,8 @@ public partial class IslandWindow : Window, IIslandHost
         }
         _shownView = view;
         view.Visibility = Visibility.Visible;
+        // Home has its own large clock.
+        HeaderTime.Visibility = view == _homeView ? Visibility.Collapsed : Visibility.Visible;
         SyncViewsActive();
         SyncPanelStyle();
     }
@@ -1318,25 +1299,29 @@ public partial class IslandWindow : Window, IIslandHost
 
     // ---------------------------------------------------------------- Header status: operating mode
 
-    // The time stays at the header's right end on every tab (the battery shows on the closed notch only). The ASUS
-    // armour button (on ASUS laptops), which drops down the operating modes, sits just left of it: right-docked
-    // children line up from the right edge in the order they are added, and BuildSwitcher docked the clock first.
+    // At the open header's right end: the time (except on Home, which has its own large clock), the ASUS armour button (on ASUS laptops), which drops down
+    // the operating modes, and the battery at the far right. The closed notch shows only the time. Right-docked
+    // children line up from the right edge in the order they are added, so the battery goes in first, then the armour,
+    // then the clock that BuildSwitcher docked already.
     const double TabSize = 28;
     const double TabGap = 6;
 
     void BuildHeaderStatus()
     {
+        var battery = new BatteryBadge(_power) { Margin = new Thickness(8, 0, 0, 0) };
+        DockPanel.SetDock(battery, Dock.Right);
         _armour = new ToggleButton
         {
             Style = (Style)FindResource("HeaderButton"),
             Width = 26,
             Height = 26,
             Content = Icons.PathIcon(Icons.Armour, 14),
-            Margin = new Thickness(8, 0, 10, 0),
+            Margin = new Thickness(6, 0, 0, 0),
             Visibility = Visibility.Collapsed,
         };
         DockPanel.SetDock(_armour, Dock.Right);
-        Header.Children.Add(_armour);
+        Header.Children.Insert(1, battery);
+        Header.Children.Insert(2, _armour);
 
         _modeMenu = new PerformanceMenu(_performance) { Margin = new Thickness(0, -4, 0, 0) };
         Panel.SetZIndex(_modeMenu, 10);
@@ -1623,7 +1608,6 @@ public partial class IslandWindow : Window, IIslandHost
                 SyncPanelStyle();
                 break;
             case "pillSize":
-                SyncCompactBattery();
                 SyncAgentDot();
                 Retarget();
                 break;

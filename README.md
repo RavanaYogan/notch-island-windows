@@ -15,8 +15,7 @@ It is written from scratch in C# and WPF.
 ## Features
 
 **Resting notch**
-- Shows the time in the middle of the notch, and the battery at its right end (on laptops): its percentage and an
-  icon that fills to the level, green with a bolt while charging, red at 20% and under.
+- Shows the time in the middle of the notch.
 - Over a full-screen video it shrinks to a thin strip at the top edge while media plays; hover over the strip to
   open it. Over other full-screen apps and games it hides.
 
@@ -25,7 +24,9 @@ It is written from scratch in C# and WPF.
   CPU and memory bars with the network speed, and your two latest notifications.
 
 **Header**
-- The tabs on the left; the operating-mode button (ASUS laptops) and the time on the right, on every tab.
+- The tabs on the left; the time (Home has its own large clock), the operating-mode button (ASUS laptops) and the
+  battery on the right, like a phone's status bar. The battery shows its percentage and fills to the level: green with a bolt while
+  charging, red at 20% and under.
 
 **Operating modes** (ASUS laptops)
 - The armour button in the header drops down Windows, Silent, Performance and Turbo, each with its icon, like
