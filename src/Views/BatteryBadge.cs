@@ -7,8 +7,8 @@ using NotchIsland.Services;
 namespace NotchIsland.Views;
 
 // The battery at the right end of the notch, like a phone's status bar: the percentage beside a small battery that
-// fills to the level. It turns green with a bolt inside while charging and red at 20% and under. The open header shows
-// it full size, the closed notch a little smaller. Hidden on PCs without a battery.
+// fills to the level. It turns green with a bolt inside while charging and red at 20% and under. Shown at the closed
+// notch's right end (small); the open header shows only the time. Hidden on PCs without a battery.
 public sealed class BatteryBadge : StackPanel
 {
     const double Edge = 1.2;

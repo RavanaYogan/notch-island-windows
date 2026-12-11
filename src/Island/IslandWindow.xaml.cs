@@ -531,7 +531,6 @@ public partial class IslandWindow : Window, IIslandHost
         _shownView = _homeView;
         _homeView.Visibility = Visibility.Visible;
         _homeView.Opacity = 1;
-        HeaderTime.Visibility = Visibility.Collapsed;
     }
 
     // Tabs are round icon buttons; the shown one wears the accent. They sit a little tighter than the header's other
@@ -1126,8 +1125,6 @@ public partial class IslandWindow : Window, IIslandHost
         }
         _shownView = view;
         view.Visibility = Visibility.Visible;
-        // Home has its own large clock.
-        HeaderTime.Visibility = view == _homeView ? Visibility.Collapsed : Visibility.Visible;
         SyncViewsActive();
         SyncPanelStyle();
     }
@@ -1319,30 +1316,27 @@ public partial class IslandWindow : Window, IIslandHost
         ShowAlert(new AlertInfo(Icons.Info, title, detail, NotificationAlertSeconds, Image: item.AppIcon));
     }
 
-    // ---------------------------------------------------------------- Header status: operating mode and battery
+    // ---------------------------------------------------------------- Header status: operating mode
 
-    // At the header's right end, like a phone's status bar: the ASUS armour button (on ASUS laptops), which drops down
-    // the operating modes, and the battery. Right-docked children line up from the right edge in the order they are
-    // added, so the battery goes in first, then the armour, then the clock that BuildSwitcher docked already.
+    // The time stays at the header's right end on every tab (the battery shows on the closed notch only). The ASUS
+    // armour button (on ASUS laptops), which drops down the operating modes, sits just left of it: right-docked
+    // children line up from the right edge in the order they are added, and BuildSwitcher docked the clock first.
     const double TabSize = 28;
     const double TabGap = 6;
 
     void BuildHeaderStatus()
     {
-        var battery = new BatteryBadge(_power) { Margin = new Thickness(10, 0, 0, 0) };
-        DockPanel.SetDock(battery, Dock.Right);
         _armour = new ToggleButton
         {
             Style = (Style)FindResource("HeaderButton"),
             Width = 26,
             Height = 26,
             Content = Icons.PathIcon(Icons.Armour, 14),
-            Margin = new Thickness(8, 0, 0, 0),
+            Margin = new Thickness(8, 0, 10, 0),
             Visibility = Visibility.Collapsed,
         };
         DockPanel.SetDock(_armour, Dock.Right);
-        Header.Children.Insert(1, battery);
-        Header.Children.Insert(2, _armour);
+        Header.Children.Add(_armour);
 
         _modeMenu = new PerformanceMenu(_performance) { Margin = new Thickness(0, -4, 0, 0) };
         Panel.SetZIndex(_modeMenu, 10);
