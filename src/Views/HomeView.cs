@@ -35,6 +35,8 @@ public sealed class HomeView : Grid, IPanelView
     readonly FrameworkElement _sessionsSection;
     readonly StackPanel _leftColumn = new();
     readonly FrameworkElement _systemSection;
+    // A thin upright line between the AI column and the system column.
+    readonly Border _divider = new() { Width = 1, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 2) };
     readonly BarRow _cpu = new("CPU"), _memory = new("RAM");
     readonly TextBlock _network = new() { FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
     readonly StackPanel _notificationRows = new();
@@ -65,7 +67,10 @@ public sealed class HomeView : Grid, IPanelView
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(_systemSection, 2);
+        Grid.SetColumn(_divider, 1);
+        _divider.SetResourceReference(Border.BackgroundProperty, "Separator");
         columns.Children.Add(_leftColumn);
+        columns.Children.Add(_divider);
         columns.Children.Add(_systemSection);
 
         var seeAll = new Button { Style = (Style)Application.Current.FindResource("TextButton"), Content = "See all", VerticalAlignment = VerticalAlignment.Center };
@@ -164,6 +169,7 @@ public sealed class HomeView : Grid, IPanelView
         _usageSection.Margin = new Thickness(0, sessions ? 10 : 0, 0, 0);
         bool left = sessions || usage;
         _leftColumn.Visibility = left ? Visibility.Visible : Visibility.Collapsed;
+        _divider.Visibility = _leftColumn.Visibility;
         Grid.SetColumn(_systemSection, left ? 2 : 0);
         Grid.SetColumnSpan(_systemSection, left ? 1 : 3);
     }

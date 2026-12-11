@@ -23,6 +23,20 @@ It is written from scratch in C# and WPF.
 - The notch opens here on hover: a large clock and the date, your AI agent sessions and AI usage (when set up),
   CPU and memory bars with the network speed, and your two latest notifications.
 
+**Header**
+- The tabs on the left; the time, the operating-mode button (ASUS laptops) and the battery on the right, like a
+  phone's status bar. The battery shows its percentage and fills to the level: green with a bolt while charging, red
+  at 20% and under.
+
+**Operating modes** (ASUS laptops)
+- The armour button in the header drops down Windows, Silent, Performance and Turbo, each with its icon, like
+  Armoury Crate and Fn+F5. The button wears the colour of the mode in use.
+- Silent, Performance and Turbo set the laptop's fan and power profile and move Windows' power mode with it. Windows
+  mode leaves Windows' power mode alone and the profile follows it.
+- A mode is kept for the charger and one for the battery; plugging in or out switches between them. A mode picked in
+  Armoury Crate shows up here, with a short pill.
+- Works without admin rights, through the ASUS ACPI driver. On other PCs the button does not appear.
+
 **AI agent sessions** (optional, off by default)
 - Each running session gets a dot: blue and pulsing while it works, orange when it needs you, green when idle.
 - The closed notch shows a dot when any session is working or waiting for you.
@@ -153,7 +167,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `home`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `arrange`, `island`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `modes`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `arrange`, `island`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
