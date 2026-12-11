@@ -100,6 +100,8 @@ public partial class IslandWindow : Window, IIslandHost
     // Opened from the keyboard: stays open without the pointer.
     bool _pinned;
     bool _hasAlert, _hasActivity, _hasEvent;
+    // The event showing has a button: it stays put under the pointer instead of opening the panel.
+    bool _eventHolds;
     double _eventWidth, _eventHeight;
     bool _isLightPanel;
     IntPtr _hwnd;
@@ -157,6 +159,10 @@ public partial class IslandWindow : Window, IIslandHost
     ControlCentreView _controlView;
     readonly ControlCentreService _controls;
     readonly UsageService _usage;
+    readonly UpdateService _update;
+    UpdateInfo _pendingUpdate;
+    readonly DispatcherTimer _updateWait = new() { Interval = TimeSpan.FromSeconds(30) };
+    const double UpdateSeconds = 8;
     readonly ClipboardService _clipboard;
     readonly WebSites _webSites;
     readonly NotificationService _notifications;
@@ -199,6 +205,7 @@ public partial class IslandWindow : Window, IIslandHost
         _performance = new PerformanceModeService(Dispatcher, settings);
         _clipboard = new ClipboardService(Dispatcher);
         _usage = new UsageService(settings);
+        _update = new UpdateService(settings);
         _webSites = new WebSites(settings.ConfigDirectory);
         _controls = new ControlCentreService(Dispatcher);
         _bluetooth = new BluetoothAudioService(Dispatcher);
@@ -307,13 +314,14 @@ public partial class IslandWindow : Window, IIslandHost
     }
 
     // A one-off event with its own content and size (charger, headphones). It replaces whatever event shows.
-    public void ShowEvent(FrameworkElement content, double width, double height, double seconds)
+    public void ShowEvent(FrameworkElement content, double width, double height, double seconds, bool holdOnHover = false)
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => ShowEvent(content, width, height, seconds));
+            Dispatcher.BeginInvoke(() => ShowEvent(content, width, height, seconds, holdOnHover));
             return;
         }
+        _eventHolds = holdOnHover;
         EventSlot.Content = content;
         EventLayer.Width = width;
         EventLayer.Height = height;
@@ -571,8 +579,15 @@ public partial class IslandWindow : Window, IIslandHost
         };
         _eventTimer.Tick += (_, _) =>
         {
+            // An event with a button waits while the pointer is on it.
+            if (_eventHolds && _hovering && _mode == Mode.Event)
+            {
+                Restart(_eventTimer, 1.5);
+                return;
+            }
             _eventTimer.Stop();
             _hasEvent = false;
+            _eventHolds = false;
             if (_mode == Mode.Event)
                 SetMode(RestingMode());
         };
@@ -624,6 +639,12 @@ public partial class IslandWindow : Window, IIslandHost
             if (_settings.GetBool("alerts") && CanPop)
                 ShowEvent(LiveEvents.DeviceConnected(device.Name, device.Battery), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4);
         };
+        _update.Available += info =>
+        {
+            _pendingUpdate = info;
+            ShowPendingUpdate();
+        };
+        _updateWait.Tick += (_, _) => ShowPendingUpdate();
     }
 
     // Services start once the window exists, so their first events find everything ready.
@@ -641,6 +662,7 @@ public partial class IslandWindow : Window, IIslandHost
         {
             starts.Add(_usage.Start);
             starts.Add(_agents.Start);
+            starts.Add(_update.Start);
         }
         foreach (var start in starts)
         {
@@ -772,7 +794,49 @@ public partial class IslandWindow : Window, IIslandHost
         }
     }
 
-    void Decide() => SetMode(_hovering || _pinned ? Mode.Expanded : RestingMode());
+    void Decide()
+    {
+        // The pointer on an event with a button (the update pill) leaves it as it is, so the button can be clicked.
+        if (_hovering && !_pinned && _hasEvent && _eventHolds && _mode == Mode.Event)
+            return;
+        SetMode(_hovering || _pinned ? Mode.Expanded : RestingMode());
+    }
+
+    // The update pill waits for a quiet moment: not over a full-screen app, not while the panel is open and not
+    // over another event.
+    void ShowPendingUpdate()
+    {
+        if (_pendingUpdate == null)
+        {
+            _updateWait.Stop();
+            return;
+        }
+        if (!CanPop || _mode is Mode.Expanded or Mode.Event or Mode.Alert)
+        {
+            _updateWait.Start();
+            return;
+        }
+        _updateWait.Stop();
+        var info = _pendingUpdate;
+        _pendingUpdate = null;
+        ShowEvent(LiveEvents.UpdateAvailable(info.Version, () => OpenRelease(info.Url)), LiveEvents.UpdateWidth, LiveEvents.UpdateHeight, UpdateSeconds, holdOnHover: true);
+    }
+
+    void OpenRelease(string url)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"opening the release page failed: {e.Message}");
+        }
+        _eventTimer.Stop();
+        _hasEvent = false;
+        _eventHolds = false;
+        SetMode(RestingMode());
+    }
 
     // The slim strip shows no content; every other mode has its own layer.
     Layer LayerOf(Mode mode) => mode == Mode.Slim ? null : _layers[mode];
@@ -1679,7 +1743,10 @@ public partial class IslandWindow : Window, IIslandHost
             case "earbuds" when _mode != Mode.Event:
                 ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
                 break;
-            case "charging" or "earbuds":
+            case "update" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.UpdateAvailable("2.3.0", () => { }), LiveEvents.UpdateWidth, LiveEvents.UpdateHeight, 30, holdOnHover: true);
+                break;
+            case "charging" or "earbuds" or "update":
                 break;
             case "alert":
                 ShowAlert(new AlertInfo(Icons.Info, "Ravana", "Are you coming tonight? Bring the tickets and the charger.", 30));
