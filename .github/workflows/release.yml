@@ -1,0 +1,38 @@
+name: Release build
+
+# A version tag (v2.3.0) builds the three release zips, named like the release assets. They are uploaded as run
+# artifacts; the release itself, with its notes, is published by hand.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.rid }}
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        rid: [win-x64, win-arm64, win-x86]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish
+        run: dotnet publish NotchIsland.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path publish/* -DestinationPath "NotchIsland-${{ github.ref_name }}-${{ matrix.rid }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NotchIsland-${{ github.ref_name }}-${{ matrix.rid }}
+          path: NotchIsland-${{ github.ref_name }}-${{ matrix.rid }}.zip
+          retention-days: 14

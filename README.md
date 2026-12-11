@@ -10,7 +10,7 @@ and headphone changes show up as small live pills, like the iPhone's Dynamic Isl
 This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
 It is written from scratch in C# and WPF.
 
-> Version 2.2.2. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
+> Version 2.3.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
 
 ## Features
 
