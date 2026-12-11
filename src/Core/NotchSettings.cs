@@ -79,6 +79,10 @@ public sealed class NotchSettings
         ["webHome"] = "https://www.bing.com",
         // The control centre's tiles in the order the user arranged them, as a comma-separated list of tile names.
         ["controlOrder"] = "",
+        // ASUS laptops: the operating mode picked in the control centre for the charger and for the battery. Empty
+        // follows Armoury Crate's mode for that power source.
+        ["performanceModeAc"] = "",
+        ["performanceModeDc"] = "",
         // AI plan usage: a sign-in file holding an access token, the usage address and one extra "Name: value"
         // header. All empty by default; the usage tab only appears once they are filled in.
         ["usageCredentials"] = "",
@@ -92,6 +96,9 @@ public sealed class NotchSettings
         // anyway, so the card gains little. "gpu" draws with the graphics card. Read at start.
         ["rendering"] = "software",
     };
+
+    // Declared before Allowed, which uses it: static fields are set in the order they are written.
+    static readonly string[] PerformanceModes = { "", "windows", "silent", "performance", "turbo" };
 
     static readonly Dictionary<string, string[]> Allowed = new()
     {
@@ -110,10 +117,12 @@ public sealed class NotchSettings
         ["equalizerSize"] = EqualizerSizes.Keys.ToArray(),
         ["equalizerSpeed"] = MotionSpeeds.Keys.ToArray(),
         ["terminalShell"] = new[] { "powershell", "pwsh", "cmd" },
+        ["performanceModeAc"] = PerformanceModes,
+        ["performanceModeDc"] = PerformanceModes,
     };
 
     // Keys the reset button leaves alone, like the GNOME version keeps the clock format.
-    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader", "agentSessions", "rendering" };
+    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader", "agentSessions", "rendering", "performanceModeAc", "performanceModeDc" };
 
     readonly string _directory;
     readonly string _path;

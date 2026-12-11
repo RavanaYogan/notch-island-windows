@@ -1,0 +1,408 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using NotchIsland.Core;
+
+namespace NotchIsland.Services;
+
+// The ASUS laptop operating modes, as Armoury Crate offers them: Windows, Silent, Performance and Turbo.
+//
+// The fan and power profile lives in the firmware's "throttle thermal policy" (0 Performance, 1 Turbo, 2 Silent), which
+// the ASUS ACPI driver lets any user set through \\.\ATKACPI, the same way Fn+F5 does. Armoury Crate also moves
+// Windows' power mode along with it (Silent: best power efficiency, Performance: balanced, Turbo: best performance),
+// and so does this. Windows mode leaves Windows' power mode alone and the profile follows it instead.
+//
+// Like Armoury Crate, a mode is kept for each power source: unplugging switches to the battery's mode. A mode picked
+// in Armoury Crate or with Fn+F5 is noticed through Armoury Crate's own saved modes and shown here too.
+//
+// Shown only where the machine has these modes: an ASUS PC (by its BIOS) whose ACPI driver reports the thermal policy
+// as present. Anything else (another make, no ATKACPI device, a model without the policy or one that answers
+// "unsupported") leaves IsAvailable false and nothing is shown. Windows mode is offered only where Windows' power mode
+// can be read, since it follows it.
+public sealed class PerformanceModeService : IDisposable
+{
+    const uint ThermalPolicyDevice = 0x00120075;
+    const uint PresenceBit = 0x00010000;
+    // What the ASUS ACPI methods answer for a device or method the firmware does not have.
+    const uint Unsupported = 0xFFFFFFFE;
+    const uint Failed = 0xFFFFFFFF;
+    const int PolicyPerformance = 0, PolicyTurbo = 1, PolicySilent = 2;
+    const string ArmouryKey = @"SOFTWARE\ASUS\Armoury Crate Service\ThrottlePlugin\ROG ATKStatus";
+
+    // Windows' power mode overlays (Settings > System > Power > Power mode).
+    static readonly Guid BestEfficiency = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
+    static readonly Guid BetterBattery = new("3af9b8d9-7c97-431d-ad78-34a8bfea439f");
+    static readonly Guid Balanced = Guid.Empty;
+    static readonly Guid BestPerformance = new("ded574b5-45a0-4f42-8737-46345c09c238");
+
+    readonly Dispatcher _ui;
+    readonly NotchSettings _settings;
+    readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(3) };
+    readonly DispatcherTimer _afterPlug = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    readonly object _firmware = new();
+    bool _sample;
+    bool? _pluggedIn;
+    int? _armouryAc, _armouryDc;
+    int _appliedPolicy = -1;
+
+    public PerformanceModeService(Dispatcher ui, NotchSettings settings)
+    {
+        _ui = ui;
+        _settings = settings;
+        _watch.Tick += (_, _) => Watch();
+        _afterPlug.Tick += (_, _) =>
+        {
+            _afterPlug.Stop();
+            // Armoury Crate switches to its own mode for the new power source; this one comes after it and wins.
+            ShowSource(apply: true, announce: true);
+        };
+    }
+
+    public bool IsAvailable { get; private set; }
+    public PerformanceMode Mode { get; private set; } = PerformanceMode.Performance;
+
+    // The modes this machine has, in menu order.
+    public IReadOnlyList<PerformanceMode> Modes { get; private set; } = Array.Empty<PerformanceMode>();
+
+    // Raised on the UI thread when the mode changes. True when it came from outside (Armoury Crate, Fn+F5, the
+    // charger), false when it was picked here.
+    public event Action<bool> Changed;
+
+    public static string NameOf(PerformanceMode mode) => mode switch
+    {
+        PerformanceMode.Windows => "Windows",
+        PerformanceMode.Silent => "Silent",
+        PerformanceMode.Turbo => "Turbo",
+        _ => "Performance",
+    };
+
+    // Snapshot renders show the switch without touching the hardware.
+    public void UseSample()
+    {
+        _sample = true;
+        IsAvailable = true;
+        Modes = new[] { PerformanceMode.Windows, PerformanceMode.Silent, PerformanceMode.Performance, PerformanceMode.Turbo };
+        Mode = PerformanceMode.Performance;
+        Changed?.Invoke(false);
+    }
+
+    public void Start()
+    {
+        if (_sample)
+            return;
+        Task.Run(() =>
+        {
+            bool found = HasThermalPolicy();
+            bool windowsMode = found && CanReadOverlay();
+            _ui.BeginInvoke(() =>
+            {
+                if (!found)
+                    return;
+                var modes = new List<PerformanceMode>();
+                if (windowsMode)
+                    modes.Add(PerformanceMode.Windows);
+                modes.AddRange(new[] { PerformanceMode.Silent, PerformanceMode.Performance, PerformanceMode.Turbo });
+                Modes = modes;
+                IsAvailable = true;
+                Log.Info($"operating modes: {string.Join(", ", modes.Select(NameOf))}");
+                (_armouryAc, _armouryDc) = ReadArmoury();
+                _pluggedIn = PluggedIn();
+                // A mode picked here before is put back; otherwise the one Armoury Crate has on now is shown as is.
+                ShowSource(apply: Saved(_pluggedIn.Value) != null, announce: false);
+                SystemEvents.PowerModeChanged += OnPowerModeChanged;
+                SystemEvents.PowerModeChanged += OnResume;
+                _watch.Start();
+                // Now available: the header shows its armour button.
+                Changed?.Invoke(false);
+            });
+        });
+    }
+
+    // Picked in the header's armour menu: kept for the power source in use and put into effect at once.
+    public void Set(PerformanceMode mode)
+    {
+        if (!IsAvailable || !Modes.Contains(mode))
+            return;
+        bool plugged = _pluggedIn ?? PluggedIn();
+        _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", Key(mode));
+        bool changed = mode != Mode;
+        Mode = mode;
+        Apply(setWindowsPowerMode: true);
+        if (changed)
+            Changed?.Invoke(false);
+    }
+
+    // The mode for the power source in use: the one picked here, else Armoury Crate's.
+    void ShowSource(bool apply, bool announce)
+    {
+        bool plugged = _pluggedIn ?? PluggedIn();
+        var mode = Saved(plugged) ?? FromPolicy(plugged ? _armouryAc : _armouryDc) ?? PerformanceMode.Performance;
+        bool changed = mode != Mode;
+        Mode = mode;
+        if (apply)
+            Apply(setWindowsPowerMode: true);
+        if (changed)
+            Changed?.Invoke(announce);
+    }
+
+    PerformanceMode? Saved(bool plugged) => Parse(_settings.GetString(plugged ? "performanceModeAc" : "performanceModeDc")) is PerformanceMode mode && Modes.Contains(mode) ? mode : null;
+
+    // An ASUS machine whose firmware has the thermal policy: the ACPI driver answers with the presence bit set, not
+    // with "unsupported".
+    static bool HasThermalPolicy()
+    {
+        try
+        {
+            using var bios = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            string maker = $"{bios?.GetValue("SystemManufacturer")} {bios?.GetValue("BaseBoardManufacturer")}";
+            if (!maker.Contains("ASUS", StringComparison.OrdinalIgnoreCase))
+                return false;
+            uint status = Atk.Get(ThermalPolicyDevice);
+            return status != Unsupported && status != Failed && (status & PresenceBit) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    static bool CanReadOverlay()
+    {
+        try
+        {
+            return PowerGetEffectiveOverlayScheme(out _) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.StatusChange)
+            return;
+        _ui.BeginInvoke(() =>
+        {
+            bool plugged = PluggedIn();
+            if (plugged == _pluggedIn)
+                return;
+            _pluggedIn = plugged;
+            _afterPlug.Stop();
+            _afterPlug.Start();
+        });
+    }
+
+    // Waking from sleep can leave the firmware on its default profile.
+    void OnResume(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume)
+            return;
+        _ui.BeginInvoke(() =>
+        {
+            _appliedPolicy = -1;
+            _afterPlug.Stop();
+            _afterPlug.Start();
+        });
+    }
+
+    // Every few seconds: did Armoury Crate (or Fn+F5) pick a mode, and in Windows mode, did Windows' power mode move?
+    void Watch()
+    {
+        var (ac, dc) = ReadArmoury();
+        bool plugged = _pluggedIn ?? PluggedIn();
+        bool outside = false;
+        if (ac != _armouryAc && FromPolicy(ac) is PerformanceMode acMode)
+        {
+            _settings.Set("performanceModeAc", Key(acMode));
+            outside |= plugged;
+        }
+        if (dc != _armouryDc && FromPolicy(dc) is PerformanceMode dcMode)
+        {
+            _settings.Set("performanceModeDc", Key(dcMode));
+            outside |= !plugged;
+        }
+        _armouryAc = ac;
+        _armouryDc = dc;
+        if (outside)
+        {
+            // Armoury Crate has already put it into effect.
+            var mode = Saved(plugged) ?? Mode;
+            _appliedPolicy = mode == PerformanceMode.Windows ? -1 : PolicyOf(mode);
+            if (mode != Mode)
+            {
+                Mode = mode;
+                Changed?.Invoke(true);
+            }
+        }
+        if (Mode == PerformanceMode.Windows)
+            Apply(setWindowsPowerMode: false);
+    }
+
+    // Puts the mode into effect: the firmware profile, and Windows' power mode with it (except in Windows mode, where
+    // the profile follows Windows' power mode instead).
+    void Apply(bool setWindowsPowerMode)
+    {
+        if (_sample)
+            return;
+        var mode = Mode;
+        int policy;
+        if (mode == PerformanceMode.Windows)
+        {
+            var overlay = ReadOverlay();
+            policy = overlay == BestPerformance ? PolicyTurbo : overlay == BestEfficiency || overlay == BetterBattery ? PolicySilent : PolicyPerformance;
+        }
+        else
+        {
+            policy = PolicyOf(mode);
+            if (setWindowsPowerMode)
+                SetOverlay(mode == PerformanceMode.Silent ? BestEfficiency : mode == PerformanceMode.Turbo ? BestPerformance : Balanced);
+        }
+        if (policy == _appliedPolicy)
+            return;
+        _appliedPolicy = policy;
+        Task.Run(() =>
+        {
+            lock (_firmware)
+            {
+                try
+                {
+                    Atk.Set(ThermalPolicyDevice, (uint)policy);
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"setting the {NameOf(mode)} mode failed: {e.Message}");
+                    _ui.BeginInvoke(() => _appliedPolicy = -1);
+                }
+            }
+        });
+    }
+
+    static int PolicyOf(PerformanceMode mode) => mode switch
+    {
+        PerformanceMode.Silent => PolicySilent,
+        PerformanceMode.Turbo => PolicyTurbo,
+        _ => PolicyPerformance,
+    };
+
+    // Armoury Crate keeps its modes as the firmware's numbers. Others (its Windows or Manual mode) are not mapped.
+    static PerformanceMode? FromPolicy(int? policy) => policy switch
+    {
+        PolicyPerformance => PerformanceMode.Performance,
+        PolicyTurbo => PerformanceMode.Turbo,
+        PolicySilent => PerformanceMode.Silent,
+        _ => null,
+    };
+
+    static string Key(PerformanceMode mode) => NameOf(mode).ToLowerInvariant();
+
+    static PerformanceMode? Parse(string key) => key switch
+    {
+        "windows" => PerformanceMode.Windows,
+        "silent" => PerformanceMode.Silent,
+        "performance" => PerformanceMode.Performance,
+        "turbo" => PerformanceMode.Turbo,
+        _ => null,
+    };
+
+    static bool PluggedIn() => SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
+
+    static (int?, int?) ReadArmoury()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(ArmouryKey);
+            return (key?.GetValue("ThrottleModeOnAC") as int?, key?.GetValue("ThrottleModeOnDC") as int?);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    static Guid ReadOverlay()
+    {
+        try
+        {
+            return PowerGetEffectiveOverlayScheme(out var overlay) == 0 ? overlay : Balanced;
+        }
+        catch
+        {
+            return Balanced;
+        }
+    }
+
+    static void SetOverlay(Guid overlay)
+    {
+        try
+        {
+            if (ReadOverlay() != overlay)
+                PowerSetActiveOverlayScheme(overlay);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"setting Windows' power mode failed: {e.Message}");
+        }
+    }
+
+    public void Dispose()
+    {
+        _watch.Stop();
+        _afterPlug.Stop();
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.PowerModeChanged -= OnResume;
+    }
+
+    [DllImport("powrprof.dll")]
+    static extern uint PowerGetEffectiveOverlayScheme(out Guid overlay);
+
+    [DllImport("powrprof.dll")]
+    static extern uint PowerSetActiveOverlayScheme(Guid overlay);
+
+    // The ASUS ACPI driver's methods: DSTS reads a device's status, DEVS sets it.
+    static class Atk
+    {
+        const uint ControlCode = 0x0022240C;
+        const uint Dsts = 0x53545344;
+        const uint Devs = 0x53564544;
+
+        public static uint Get(uint device) => BitConverter.ToUInt32(Call(Dsts, device, 0, 16), 0);
+
+        public static void Set(uint device, uint value) => Call(Devs, device, value, 4);
+
+        static byte[] Call(uint method, uint device, uint value, int outputLength)
+        {
+            using var handle = CreateFile(@"\\.\ATKACPI", 0xC0000000, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+            if (handle.IsInvalid)
+                throw new InvalidOperationException($"no ATKACPI device ({Marshal.GetLastWin32Error()})");
+            var input = new byte[16];
+            BitConverter.GetBytes(method).CopyTo(input, 0);
+            BitConverter.GetBytes(8u).CopyTo(input, 4);
+            BitConverter.GetBytes(device).CopyTo(input, 8);
+            BitConverter.GetBytes(value).CopyTo(input, 12);
+            var output = new byte[outputLength];
+            if (!DeviceIoControl(handle, ControlCode, input, (uint)input.Length, output, (uint)output.Length, out _, IntPtr.Zero))
+                throw new InvalidOperationException($"ATKACPI call failed ({Marshal.GetLastWin32Error()})");
+            return output;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, byte[] input, uint inputLength, byte[] output, uint outputLength, out uint returned, IntPtr overlapped);
+    }
+}
+
+public enum PerformanceMode
+{
+    Windows,
+    Silent,
+    Performance,
+    Turbo,
+}
