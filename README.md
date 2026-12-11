@@ -24,8 +24,8 @@ It is written from scratch in C# and WPF.
   CPU and memory bars with the network speed, and your two latest notifications.
 
 **Header**
-- The tabs on the left; the time (Home has its own large clock), the operating-mode button (ASUS laptops) and the
-  battery on the right, like a phone's status bar. The battery shows its percentage and fills to the level: green with a bolt while
+- The tabs on the left; the operating-mode button (ASUS laptops) and the battery on the right. The time shows on
+  the closed notch and on Home's large clock only. The battery shows its percentage and fills to the level: green with a bolt while
   charging, red at 20% and under.
 
 **Operating modes** (ASUS laptops)

@@ -524,6 +524,8 @@ public partial class IslandWindow : Window, IIslandHost
         _shownView = _homeView;
         _homeView.Visibility = Visibility.Visible;
         _homeView.Opacity = 1;
+        // The time shows only on the closed notch and on Home's large clock; the header slot is left to the app
+        // switcher's title.
         HeaderTime.Visibility = Visibility.Collapsed;
     }
 
@@ -1104,8 +1106,6 @@ public partial class IslandWindow : Window, IIslandHost
         }
         _shownView = view;
         view.Visibility = Visibility.Visible;
-        // Home has its own large clock.
-        HeaderTime.Visibility = view == _homeView ? Visibility.Collapsed : Visibility.Visible;
         SyncViewsActive();
         SyncPanelStyle();
     }
@@ -1299,10 +1299,10 @@ public partial class IslandWindow : Window, IIslandHost
 
     // ---------------------------------------------------------------- Header status: operating mode
 
-    // At the open header's right end: the time (except on Home, which has its own large clock), the ASUS armour button (on ASUS laptops), which drops down
-    // the operating modes, and the battery at the far right. The closed notch shows only the time. Right-docked
+    // At the open header's right end: the ASUS armour button (on ASUS laptops), which drops down the operating modes,
+    // and the battery at the far right. The time shows only on the closed notch and on Home's large clock. Right-docked
     // children line up from the right edge in the order they are added, so the battery goes in first, then the armour,
-    // then the clock that BuildSwitcher docked already.
+    // then the app switcher's title slot that BuildSwitcher docked already.
     const double TabSize = 28;
     const double TabGap = 6;
 
