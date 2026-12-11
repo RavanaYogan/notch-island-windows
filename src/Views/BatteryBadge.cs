@@ -6,26 +6,32 @@ using NotchIsland.Services;
 
 namespace NotchIsland.Views;
 
-// The battery at the right end of the open notch's header, like a phone's status bar: the percentage beside a small
-// battery that fills to the level. It turns green with a bolt inside while charging and red at 20% and under. Hidden
-// on PCs without a battery.
+// The battery at the right end of the notch, like a phone's status bar: the percentage beside a small battery that
+// fills to the level. It turns green with a bolt inside while charging and red at 20% and under. The open header shows
+// it full size, the closed notch a little smaller. Hidden on PCs without a battery.
 public sealed class BatteryBadge : StackPanel
 {
-    const double BodyWidth = 24;
-    const double BodyHeight = 12;
     const double Edge = 1.2;
     const double Gap = 1;
     static readonly Brush ChargingBrush = Icons.BrushOf("#30d158");
     static readonly Brush LowBrush = Icons.BrushOf("#ff453a");
 
     readonly PowerService _power;
-    readonly TextBlock _percent = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
-    readonly TextBlock _bolt = Icons.Glyph(Icons.Lightning, 8);
+    readonly double _bodyWidth;
+    readonly TextBlock _percent = new() { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _bolt;
     readonly Border _fill = new() { HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(1.8) };
 
-    public BatteryBadge(PowerService power)
+    public event System.Action Synced;
+
+    public BatteryBadge(PowerService power, bool small = false)
     {
         _power = power;
+        _bodyWidth = small ? 21 : 24;
+        double bodyHeight = small ? 10.5 : 12;
+        _percent.FontSize = small ? 11 : 12;
+        _percent.Margin = new Thickness(0, 0, small ? 4 : 5, 0);
+        _bolt = Icons.Glyph(Icons.Lightning, small ? 7 : 8);
         Orientation = Orientation.Horizontal;
         VerticalAlignment = VerticalAlignment.Center;
         _percent.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
@@ -34,8 +40,8 @@ public sealed class BatteryBadge : StackPanel
         _fill.Margin = new Thickness(Gap);
         var body = new Border
         {
-            Width = BodyWidth,
-            Height = BodyHeight,
+            Width = _bodyWidth,
+            Height = bodyHeight,
             CornerRadius = new CornerRadius(3.5),
             BorderThickness = new Thickness(Edge),
             VerticalAlignment = VerticalAlignment.Center,
@@ -56,12 +62,13 @@ public sealed class BatteryBadge : StackPanel
         if (!_power.HasBattery)
         {
             Visibility = Visibility.Collapsed;
+            Synced?.Invoke();
             return;
         }
         Visibility = Visibility.Visible;
         int percent = (int)System.Math.Round(_power.Level * 100);
         _percent.Text = $"{percent}%";
-        double inner = BodyWidth - 2 * (Edge + Gap);
+        double inner = _bodyWidth - 2 * (Edge + Gap);
         _fill.Width = System.Math.Max(1.5, System.Math.Round(inner * _power.Level, 1));
         _bolt.Visibility = _power.IsPluggedIn ? Visibility.Visible : Visibility.Collapsed;
         if (_power.IsPluggedIn)
@@ -71,5 +78,6 @@ public sealed class BatteryBadge : StackPanel
         else
             _fill.SetResourceReference(Border.BackgroundProperty, "Fg");
         ToolTip = _power.IsPluggedIn ? $"Battery {percent}%, charging" : $"Battery {percent}%";
+        Synced?.Invoke();
     }
 }

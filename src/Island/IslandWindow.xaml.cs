@@ -125,6 +125,10 @@ public partial class IslandWindow : Window, IIslandHost
     readonly PerformanceModeService _performance;
     ToggleButton _armour;
     PerformanceMenu _modeMenu;
+    // The battery at the closed notch's right end; the notch grows by CompactBatteryRoom to make room for it.
+    BatteryBadge _compactBattery;
+    const double CompactBatteryRoom = 36;
+    const double CompactEndPadding = 14;
     readonly BluetoothAudioService _bluetooth;
     DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
     bool _mediaPillWanted;
@@ -197,6 +201,8 @@ public partial class IslandWindow : Window, IIslandHost
         _notifications = new NotificationService(Dispatcher);
         _power = new PowerService(Dispatcher);
         _performance = new PerformanceModeService(Dispatcher, settings);
+        _compactBattery = new BatteryBadge(_power, small: true) { HorizontalAlignment = HorizontalAlignment.Center };
+        _compactBattery.Synced += SyncCompactBattery;
         _clipboard = new ClipboardService(Dispatcher);
         _usage = new UsageService(settings);
         _webSites = new WebSites(settings.ConfigDirectory);
@@ -204,6 +210,7 @@ public partial class IslandWindow : Window, IIslandHost
         _bluetooth = new BluetoothAudioService(Dispatcher);
         _agents = new AgentSessions(Dispatcher, settings);
         CompactLayer.Children.Add(_agentDot);
+        CompactLayer.Children.Add(_compactBattery);
         Surface.Fill = _surfaceBrush;
         Stage.RenderTransform = _stageShift;
         Stage.Children.Insert(0, _gapCatcher);
@@ -516,7 +523,7 @@ public partial class IslandWindow : Window, IIslandHost
         }
         _appearanceView = new AppearanceView(_settings);
         AddTab("Appearance", Icons.Glyph(Icons.Palette, 15), _appearanceView);
-        _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power, _bluetooth);
+        _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _bluetooth);
         AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
         TabStrip.Children.Add(BuildSwitcher());
         BuildHeaderStatus();
@@ -836,6 +843,24 @@ public partial class IslandWindow : Window, IIslandHost
         Retarget();
     }
 
+    // The closed notch: the chosen pill size, wider when it carries the battery.
+    double CompactWidth => NotchSettings.PillWidths[_settings.GetString("pillSize")]
+        + (_compactBattery != null && _compactBattery.Visibility == Visibility.Visible ? CompactBatteryRoom : 0);
+
+    // Centred in the window like the notch, then moved to the notch's right end.
+    void SyncCompactBattery()
+    {
+        if (_compactBattery == null)
+            return;
+        _compactBattery.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double half = _compactBattery.DesiredSize.Width / 2;
+        _compactBattery.Margin = new Thickness(2 * (CompactWidth / 2 - half - CompactEndPadding), 0, 0, 0);
+        if (_agents != null)
+            SyncAgentDot();
+        if (_mode is Mode.Compact)
+            Retarget();
+    }
+
     (double Width, double Height, double Radius, double Ear) TargetOf(Mode mode)
     {
         double pill = NotchSettings.PillWidths[_settings.GetString("pillSize")];
@@ -847,7 +872,7 @@ public partial class IslandWindow : Window, IIslandHost
             Mode.Event => (_eventWidth, _eventHeight, _eventHeight > 40 ? OpenRadius : MediaRadius, _eventHeight > 40 ? OpenEar : CompactEar),
             Mode.Activity => MediaLoaded ? (ActivityWidthNow, MediaPillHeight, MediaRadius, CompactEar) : (ActivityWidth, PillHeight, CompactRadius, CompactEar),
             Mode.Expanded => (ExpandedLayer.Width, Math.Max(PillHeight, ExpandedLayer.ActualHeight), OpenRadius, OpenEar),
-            _ => (pill, PillHeight, CompactRadius, CompactEar),
+            _ => (CompactWidth, PillHeight, CompactRadius, CompactEar),
         };
     }
 
@@ -1464,8 +1489,7 @@ public partial class IslandWindow : Window, IIslandHost
         else
             _agentDot.BeginAnimation(OpacityProperty, null);
         // Centred in the window like the pill, then moved to the pill's left end.
-        double pill = NotchSettings.PillWidths[_settings.GetString("pillSize")];
-        _agentDot.Margin = new Thickness(0, 0, 2 * (pill / 2 - 18), 0);
+        _agentDot.Margin = new Thickness(0, 0, 2 * (CompactWidth / 2 - 18), 0);
     }
 
     // Like notch-island: a session that starts waiting for you, or finishes its work, pops an alert.
@@ -1605,6 +1629,7 @@ public partial class IslandWindow : Window, IIslandHost
                 SyncPanelStyle();
                 break;
             case "pillSize":
+                SyncCompactBattery();
                 SyncAgentDot();
                 Retarget();
                 break;
@@ -1692,7 +1717,7 @@ public partial class IslandWindow : Window, IIslandHost
                         new MediaTrack { SessionId = "browser#2", AppName = "Brave", Title = "How rockets land", Artist = "Science Channel", Duration = TimeSpan.FromMinutes(12) },
                     });
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" or "modes" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" or "modes" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "power" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
@@ -1703,6 +1728,8 @@ public partial class IslandWindow : Window, IIslandHost
                     _controlView.Arrange();
                 if (target == "modes")
                     _modeMenu.Open();
+                if (target == "power")
+                    _controlView.OpenPowerMenu();
                 if (Enum.TryParse<QuickListCard.ListKind>(target, ignoreCase: true, out var list) && list != QuickListCard.ListKind.None)
                     _controlView.OpenList(list);
                 break;

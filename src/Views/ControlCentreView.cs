@@ -16,9 +16,9 @@ namespace NotchIsland.Views;
 
 // The control centre, in place of Windows' quick settings: pages of tiles (Wi-Fi, Bluetooth, night light, studio
 // effects, accessibility, energy saver, live captions, nearby sharing, cast, project, airplane mode and mobile
-// hotspot) with thin upright brightness and volume bars beside them, the battery, a dark and light mode switch, the
-// sound output picker, and edit, lock, sleep, restart, shut down and settings. A tile's arrow, or a right-click on it,
-// drops down its list. Edit shows every tile at once to drag into the order wanted, which is kept in the settings.
+// hotspot) with thin upright brightness and volume bars beside them, a dark and light mode switch, the sound output
+// picker, edit, settings, and a power button whose menu holds lock, sleep, restart and shut down. (The battery is in the
+// header.) A tile's arrow, or a right-click on it, drops down its list. Edit shows every tile at once to drag into the order wanted, which is kept in the settings.
 public sealed class ControlCentreView : Grid, IPanelView
 {
     const int TilesPerPage = 6;
@@ -26,7 +26,6 @@ public sealed class ControlCentreView : Grid, IPanelView
     readonly ControlCentreService _controls;
     readonly AudioService _audio;
     readonly BrightnessService _brightness;
-    readonly PowerService _power;
     readonly BluetoothAudioService _bluetoothDevices;
     readonly IIslandHost _host;
 
@@ -51,24 +50,22 @@ public sealed class ControlCentreView : Grid, IPanelView
 
     readonly TextBlock _volumeGlyph = Icons.Glyph(Icons.VolumeHigh, 14);
     readonly LevelBar _volume, _brightnessBar;
-    readonly TextBlock _battery = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock _batteryGlyph = Icons.Glyph(Icons.Battery, 14);
-    readonly Button _restart, _shutDown;
-    readonly DispatcherTimer _disarm = new() { Interval = TimeSpan.FromSeconds(3) };
+    readonly Button _powerButton;
+    readonly PowerMenu _powerMenu;
+    Border _bottomCard;
     // States read from other programs and settings (captions, night light, the hotspot) are read again while open.
     readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
     bool _active;
     bool? _hotspotOn;
     bool _hotspotBusy;
 
-    public ControlCentreView(IIslandHost host, ControlCentreService controls, AudioService audio, BrightnessService brightness, PowerService power,
+    public ControlCentreView(IIslandHost host, ControlCentreService controls, AudioService audio, BrightnessService brightness,
         BluetoothAudioService bluetooth)
     {
         _host = host;
         _controls = controls;
         _audio = audio;
         _brightness = brightness;
-        _power = power;
         _bluetoothDevices = bluetooth;
         _list = new QuickListCard(host, controls, new WifiService(), bluetooth) { Margin = new Thickness(0, 8, 0, 0) };
 
@@ -200,14 +197,8 @@ public sealed class ControlCentreView : Grid, IPanelView
         };
         outputs.Click += (_, _) => OpenList(QuickListCard.ListKind.Output, true);
 
-        // ---------------------------------------------------------------- Battery, power and settings
-        var battery = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        _batteryGlyph.Margin = new Thickness(0, 0, 6, 0);
-        battery.Children.Add(_batteryGlyph);
-        battery.Children.Add(_battery);
-        _theme.Margin = new Thickness(12, 0, 0, 0);
+        // ---------------------------------------------------------------- Theme, power and settings
         _theme.VerticalAlignment = VerticalAlignment.Center;
-        battery.Children.Add(_theme);
         _editButton = PowerButton(Icons.Edit, "Arrange tiles", () =>
         {
             if (_editing)
@@ -215,27 +206,29 @@ public sealed class ControlCentreView : Grid, IPanelView
             else
                 BeginEdit();
         });
-        var lockButton = PowerButton(Icons.Lock, "Lock", () => { _host.Collapse(); ControlCentreService.Lock(); });
-        var sleep = PowerButton(Icons.Sleep, "Sleep", () => { _host.Collapse(); ControlCentreService.Sleep(); });
-        _restart = PowerButton(Icons.Restart, "Restart", null);
-        _shutDown = PowerButton(Icons.Power, "Shut down", null);
         var settings = PowerButton(Icons.Settings, "All settings", () => OpenSettings(""));
-        _restart.Click += (_, _) => Armed(_restart, ControlCentreService.Restart);
-        _shutDown.Click += (_, _) => Armed(_shutDown, ControlCentreService.ShutDown);
-        _disarm.Tick += (_, _) => Disarm();
+        // Lock, sleep, restart and shut down wait behind one power button, in a menu that opens upwards over the tiles.
+        _powerMenu = new PowerMenu(() => _host.Collapse());
+        _powerButton = PowerButton(Icons.Power, "Power", () => TogglePowerMenu());
+        _powerMenu.Closed += () =>
+        {
+            _powerButton.Tag = null;
+            _powerButton.ToolTip = "Power";
+        };
         var powerRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in new[] { _editButton, outputs, lockButton, sleep, _restart, _shutDown, settings })
+        foreach (var button in new[] { _editButton, outputs, settings, _powerButton })
         {
             button.Margin = new Thickness(6, 0, 0, 0);
             powerRow.Children.Add(button);
         }
         var bottom = new DockPanel { LastChildFill = false };
         DockPanel.SetDock(powerRow, Dock.Right);
-        bottom.Children.Add(battery);
+        bottom.Children.Add(_theme);
         bottom.Children.Add(powerRow);
         var bottomCard = Card(bottom);
         bottomCard.Margin = new Thickness(0, 10, 0, 0);
         bottomCard.Padding = new Thickness(14, 8, 10, 8);
+        _bottomCard = bottomCard;
 
         var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
         stack.Children.Add(tileArea);
@@ -243,16 +236,22 @@ public sealed class ControlCentreView : Grid, IPanelView
         stack.Children.Add(_list);
         stack.Children.Add(bottomCard);
         Children.Add(stack);
+        Panel.SetZIndex(_powerMenu, 10);
+        Children.Add(_powerMenu);
+        // A click anywhere else in the control centre folds the power menu away.
+        PreviewMouseLeftButtonDown += (_, _) =>
+        {
+            if (_powerMenu.IsOpen && !_powerMenu.IsMouseOver && !_powerButton.IsMouseOver)
+                _powerMenu.Close();
+        };
 
         _controls.Changed += SyncSwitches;
         _bluetoothDevices.DevicesChanged += SyncSwitches;
         _audio.Changed += _ => Dispatcher.BeginInvoke(SyncLevels);
         _brightness.Changed += _ => Dispatcher.BeginInvoke(SyncLevels);
-        _power.PluggedChanged += _ => SyncBattery();
         _refresh.Tick += (_, _) => SyncSwitches();
         SyncSwitches();
         SyncLevels();
-        SyncBattery();
     }
 
     public double? PreferredWidth => null;
@@ -262,6 +261,28 @@ public sealed class ControlCentreView : Grid, IPanelView
     // Shows every tile ready to be dragged into place (also used by the arrange snapshot).
     public void Arrange() => BeginEdit();
 
+    // The power menu, open (also used by the power snapshot).
+    public void OpenPowerMenu()
+    {
+        if (!_powerMenu.IsOpen)
+            TogglePowerMenu();
+    }
+
+    // The menu sits just above the bottom card, its right edge under the power button.
+    void TogglePowerMenu()
+    {
+        if (_powerMenu.IsOpen)
+        {
+            _powerMenu.Close();
+            return;
+        }
+        _list.Close();
+        _powerMenu.Margin = new Thickness(0, 0, 0, Math.Max(0, _bottomCard.ActualHeight) + 8);
+        _powerMenu.Open();
+        _powerButton.Tag = "today";
+        _powerButton.ToolTip = null;
+    }
+
     public void SetActive(bool onScreen)
     {
         _active = onScreen;
@@ -269,14 +290,13 @@ public sealed class ControlCentreView : Grid, IPanelView
         {
             SyncSwitches();
             SyncLevels();
-            SyncBattery();
             _ = ReadHotspot();
             _refresh.Start();
         }
         else
         {
             _refresh.Stop();
-            Disarm();
+            _powerMenu.Close();
             _list.Close();
             EndEdit();
         }
@@ -591,23 +611,6 @@ public sealed class ControlCentreView : Grid, IPanelView
     void SyncVolumeGlyph(double level) =>
         _volumeGlyph.Text = level <= 0 ? Icons.Mute : level < 0.34 ? Icons.VolumeLow : level < 0.67 ? Icons.VolumeMid : Icons.VolumeHigh;
 
-    void SyncBattery()
-    {
-        if (!_power.HasBattery)
-        {
-            _battery.Text = "Plugged in";
-            _batteryGlyph.Text = Icons.Power;
-            return;
-        }
-        int percent = (int)Math.Round(_power.Level * 100);
-        _battery.Text = $"{percent}%";
-        _battery.ToolTip = _power.IsPluggedIn ? "Charging" : null;
-        _batteryGlyph.Text = _power.IsPluggedIn ? Icons.BatteryCharging : Icons.Battery;
-        _batteryGlyph.Foreground = _power.IsPluggedIn ? StateColors.Idle : percent <= 20 ? StateColors.Critical : null;
-        if (_batteryGlyph.Foreground == null)
-            _batteryGlyph.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
-    }
-
     // ---------------------------------------------------------------- Power
 
     static Border Card(UIElement child)
@@ -633,34 +636,125 @@ public sealed class ControlCentreView : Grid, IPanelView
         return button;
     }
 
-    // Restart and shut down: the first tap turns the button red and asks again; the second within 3 s does it.
-    void Armed(Button button, Action action)
+    // ---------------------------------------------------------------- Pieces
+
+    // Lock, sleep, restart and shut down, opening upwards from the power button: each a round icon and its name.
+    // Restart and shut down ask first: the first tap turns the row red and says "Tap again"; a second tap within 3 s
+    // does it.
+    sealed class PowerMenu : Border
     {
-        if (Equals(button.Tag, "today"))
+        readonly Action _collapse;
+        readonly StackPanel _rows = new();
+        readonly ScaleTransform _scale = new(1, 1);
+        readonly DispatcherTimer _disarm = new() { Interval = TimeSpan.FromSeconds(3) };
+        readonly List<(Border Row, Border Circle, TextBlock Label, string Name)> _armable = new();
+        Border _armed;
+
+        public PowerMenu(Action collapse)
+        {
+            _collapse = collapse;
+            Width = 190;
+            Padding = new Thickness(6);
+            CornerRadius = new CornerRadius(14);
+            BorderThickness = new Thickness(1);
+            HorizontalAlignment = HorizontalAlignment.Right;
+            VerticalAlignment = VerticalAlignment.Bottom;
+            Visibility = Visibility.Collapsed;
+            RenderTransformOrigin = new Point(1, 1);
+            RenderTransform = _scale;
+            SetResourceReference(BackgroundProperty, "Card");
+            SetResourceReference(BorderBrushProperty, "Separator");
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.45 };
+            _rows.Children.Add(Row(Icons.Lock, "Lock", false, () => { _collapse(); ControlCentreService.Lock(); }));
+            _rows.Children.Add(Row(Icons.Sleep, "Sleep", false, () => { _collapse(); ControlCentreService.Sleep(); }));
+            _rows.Children.Add(Row(Icons.Restart, "Restart", true, ControlCentreService.Restart));
+            _rows.Children.Add(Row(Icons.Power, "Shut down", true, ControlCentreService.ShutDown));
+            Child = _rows;
+            MouseLeftButtonDown += (_, e) => e.Handled = true;
+            _disarm.Tick += (_, _) => Disarm();
+        }
+
+        public bool IsOpen => Visibility == Visibility.Visible;
+
+        public event Action Closed;
+
+        public void Open()
         {
             Disarm();
-            action();
-            return;
+            Visibility = Visibility.Visible;
+            var grow = new DoubleAnimation(0.92, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            _scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            _scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
         }
-        Disarm();
-        button.Tag = "today";
-        button.Resources["Accent"] = StateColors.Critical;
-        button.ToolTip = button == _restart ? "Tap again to restart" : "Tap again to shut down";
-        _disarm.Start();
-    }
 
-    void Disarm()
-    {
-        _disarm.Stop();
-        foreach (var (button, tip) in new[] { (_restart, "Restart"), (_shutDown, "Shut down") })
+        public void Close()
         {
-            button.Tag = null;
-            button.Resources.Remove("Accent");
-            button.ToolTip = tip;
+            if (!IsOpen)
+                return;
+            Disarm();
+            BeginAnimation(OpacityProperty, null);
+            Visibility = Visibility.Collapsed;
+            Closed?.Invoke();
+        }
+
+        Border Row(string glyph, string name, bool armable, Action action)
+        {
+            var circle = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Child = Icons.Glyph(glyph, 12), Margin = new Thickness(0, 0, 10, 0) };
+            circle.SetResourceReference(BackgroundProperty, "Fill2");
+            var label = new TextBlock { Text = name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+            var row = new Border
+            {
+                Padding = new Thickness(6, 5, 8, 5),
+                CornerRadius = new CornerRadius(10),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { circle, label } },
+            };
+            row.MouseEnter += (_, _) => row.SetResourceReference(BackgroundProperty, "CardHover");
+            row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+            if (armable)
+                _armable.Add((row, circle, label, name));
+            row.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                if (!armable)
+                {
+                    Close();
+                    action();
+                    return;
+                }
+                if (_armed == row)
+                {
+                    Close();
+                    action();
+                    return;
+                }
+                Disarm();
+                _armed = row;
+                circle.Background = StateColors.Critical;
+                ((TextBlock)circle.Child).Foreground = Brushes.White;
+                label.Text = name == "Restart" ? "Tap again to restart" : "Tap again to shut down";
+                label.Foreground = StateColors.Critical;
+                _disarm.Start();
+            };
+            return row;
+        }
+
+        void Disarm()
+        {
+            _disarm.Stop();
+            _armed = null;
+            foreach (var (_, circle, label, name) in _armable)
+            {
+                circle.SetResourceReference(BackgroundProperty, "Fill2");
+                ((TextBlock)circle.Child).SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+                label.Text = name;
+                label.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+            }
         }
     }
-
-    // ---------------------------------------------------------------- Pieces
 
     // Dark or light mode as a switch: a sun at one end, a moon at the other, and a round knob that slides to the one
     // in use, showing it.

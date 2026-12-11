@@ -10,12 +10,12 @@ and headphone changes show up as small live pills, like the iPhone's Dynamic Isl
 This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
 It is written from scratch in C# and WPF.
 
-> Version 2.1.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
+> Version 2.2.0. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
 
 ## Features
 
 **Resting notch**
-- Shows the time in the middle of the notch.
+- Shows the time in the middle of the notch, and the battery level at its right end (on laptops).
 - Over a full-screen video it shrinks to a thin strip at the top edge while media plays; hover over the strip to
   open it. Over other full-screen apps and games it hides.
 
@@ -47,7 +47,8 @@ It is written from scratch in C# and WPF.
 **Media**
 - Shows the current track from any app that reports to Windows' media controls: cover art, title, artist and a seek bar.
 - Play/pause, previous, next and loop buttons.
-- Click the cover to go to where it plays: the browser window with the video, or the music app.
+- Click the cover to go to where it plays: the browser tab with the video (picked even when another tab is in
+  front), or the music app.
 - Optional animated visualiser (wave, bars, pixels or dots) and particle backdrop.
 - A compact media pill appears in the notch while something is playing.
 - When more than one player has something on (a video in the browser and a song in a music app, or two browser
@@ -85,9 +86,9 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
   - sound outputs
   - display modes
   - accessibility tools
-- Thin upright brightness and volume bars beside the tiles, a sound output picker and the battery level.
+- Thin upright brightness and volume bars beside the tiles and a sound output picker.
 - A dark and light mode switch.
-- Lock, sleep, restart and shut down.
+- A power button whose menu holds lock, sleep, restart and shut down. Restart and shut down ask for a second tap.
 
 **Appearance** (palette icon)
 
@@ -167,7 +168,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `home`, `modes`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `arrange`, `island`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `home`, `modes`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `power`, `arrange`, `island`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
