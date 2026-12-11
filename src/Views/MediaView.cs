@@ -87,15 +87,17 @@ public sealed class MediaView : Grid, IPanelView, IDisposable
         _cover.Child = _coverPlaceholder;
         _cover.RenderTransformOrigin = new Point(0.5, 0.5);
         _cover.RenderTransform = _coverPop;
-        // Clicking the cover goes to where it plays: the browser window with the video, or the music app.
+        // Clicking the cover goes to where it plays: the browser tab with the video (picked if another tab is in
+        // front), or the music app. The tab is looked up off the UI thread, since it asks the browser.
         _cover.Cursor = System.Windows.Input.Cursors.Hand;
-        _cover.MouseLeftButtonUp += (_, e) =>
+        _cover.MouseLeftButtonUp += async (_, e) =>
         {
             var track = _media.Current;
             if (track == null)
                 return;
             e.Handled = true;
-            if (PlayerWindow.Show(track.Aumid, track.Title))
+            string aumid = track.Aumid, title = track.Title;
+            if (await System.Threading.Tasks.Task.Run(() => PlayerWindow.Show(aumid, title)))
                 _host.Collapse();
         };
         RenderOptions.SetBitmapScalingMode(_cover, BitmapScalingMode.HighQuality);
