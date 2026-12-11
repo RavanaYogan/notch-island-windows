@@ -122,6 +122,9 @@ public partial class IslandWindow : Window, IIslandHost
     readonly BrightnessService _brightness = new();
     SystemOsd _systemOsd;
     readonly PowerService _power;
+    readonly PerformanceModeService _performance;
+    ToggleButton _armour;
+    PerformanceMenu _modeMenu;
     readonly BluetoothAudioService _bluetooth;
     DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
     bool _mediaPillWanted;
@@ -193,6 +196,7 @@ public partial class IslandWindow : Window, IIslandHost
         _media = new MediaService(Dispatcher);
         _notifications = new NotificationService(Dispatcher);
         _power = new PowerService(Dispatcher);
+        _performance = new PerformanceModeService(Dispatcher, settings);
         _clipboard = new ClipboardService(Dispatcher);
         _usage = new UsageService(settings);
         _webSites = new WebSites(settings.ConfigDirectory);
@@ -515,22 +519,26 @@ public partial class IslandWindow : Window, IIslandHost
         _controlView = new ControlCentreView(this, _controls, _audio, _brightness, _power, _bluetooth);
         AddTab("Control centre", Icons.PathIcon(Icons.ControlCentre, 16), _controlView);
         TabStrip.Children.Add(BuildSwitcher());
+        BuildHeaderStatus();
         _tabs.First(t => t.View == _homeView).Tab.IsChecked = true;
         _shownView = _homeView;
         _homeView.Visibility = Visibility.Visible;
         _homeView.Opacity = 1;
-        HeaderTime.Visibility = Visibility.Hidden;
+        HeaderTime.Visibility = Visibility.Collapsed;
     }
 
-    // Tabs are round icon buttons; the shown one wears the accent.
+    // Tabs are round icon buttons; the shown one wears the accent. They sit a little tighter than the header's other
+    // buttons so the clock, the armour and the battery fit beside them.
     void AddTab(string name, FrameworkElement icon, FrameworkElement view)
     {
         var tab = new ToggleButton
         {
             Style = (Style)FindResource("HeaderButton"),
+            Width = TabSize,
+            Height = TabSize,
             Content = icon,
             ToolTip = name,
-            Margin = new Thickness(_tabs.Count == 0 ? 0 : 10, 0, 0, 0),
+            Margin = new Thickness(_tabs.Count == 0 ? 0 : TabGap, 0, 0, 0),
         };
         // A tab cannot be unchecked by clicking it again; picking another one switches.
         tab.Click += (_, _) => SelectTab(view);
@@ -596,6 +604,14 @@ public partial class IslandWindow : Window, IIslandHost
         _agents.StateChanged += OnAgentStateChanged;
         _audio.Changed += own => Dispatcher.BeginInvoke(() => OnVolumeChanged(own));
         _brightness.Changed += level => Dispatcher.BeginInvoke(() => OnBrightnessChanged(level));
+        // A mode picked in Armoury Crate, with Fn+F5 or by the charger shows as a pill like the volume keys do.
+        _performance.Changed += announce =>
+        {
+            if (announce && _settings.GetBool("osd") && CanPop && _mode != Mode.Expanded)
+                ShowActivity(new ActivityInfo(PerformanceMenu.GlyphOf(_performance.Mode), $"{PerformanceModeService.NameOf(_performance.Mode)} mode", "", null, 2,
+                    IconBrush: PerformanceMenu.ColorOf(_performance.Mode),
+                    PathIcon: _performance.Mode == PerformanceMode.Windows ? Icons.WindowsPanes : null));
+        };
         _power.PluggedChanged += plugged =>
         {
             if (_settings.GetBool("alerts") && CanPop)
@@ -612,9 +628,10 @@ public partial class IslandWindow : Window, IIslandHost
     // A snapshot render works offline: the usage check, the only call that leaves the machine, is not started.
     public void StartServices(bool snapshot = false)
     {
-        var starts = new List<Action> { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _controls.Start };
+        var starts = new List<Action> { _media.Start, _notifications.Start, _brightness.Start, _power.Start, _bluetooth.Start, _controls.Start, _performance.Start };
         if (snapshot)
         {
+            _performance.UseSample();
             _usage.UseSample();
             _agents.UseSample();
         }
@@ -800,6 +817,7 @@ public partial class IslandWindow : Window, IIslandHost
         {
             if (_previousForeground != IntPtr.Zero)
                 ReturnFocus();
+            _modeMenu?.Close();
             OpenChanged?.Invoke(false);
             if (_screen != null && _screen.IsFullscreen)
                 OnScreenChanged();
@@ -1070,6 +1088,7 @@ public partial class IslandWindow : Window, IIslandHost
     {
         foreach (var (tab, shown) in _tabs)
             tab.IsChecked = shown == view;
+        _modeMenu?.Close();
         ShowTab(view);
     }
 
@@ -1083,7 +1102,7 @@ public partial class IslandWindow : Window, IIslandHost
         _shownView = view;
         view.Visibility = Visibility.Visible;
         // Home has its own large clock.
-        HeaderTime.Visibility = view == _homeView ? Visibility.Hidden : Visibility.Visible;
+        HeaderTime.Visibility = view == _homeView ? Visibility.Collapsed : Visibility.Visible;
         SyncViewsActive();
         SyncPanelStyle();
     }
@@ -1275,6 +1294,61 @@ public partial class IslandWindow : Window, IIslandHost
         ShowAlert(new AlertInfo(Icons.Info, title, detail, NotificationAlertSeconds, Image: item.AppIcon));
     }
 
+    // ---------------------------------------------------------------- Header status: operating mode and battery
+
+    // At the header's right end, like a phone's status bar: the ASUS armour button (on ASUS laptops), which drops down
+    // the operating modes, and the battery. Right-docked children line up from the right edge in the order they are
+    // added, so the battery goes in first, then the armour, then the clock that BuildSwitcher docked already.
+    const double TabSize = 28;
+    const double TabGap = 6;
+
+    void BuildHeaderStatus()
+    {
+        var battery = new BatteryBadge(_power) { Margin = new Thickness(10, 0, 0, 0) };
+        DockPanel.SetDock(battery, Dock.Right);
+        _armour = new ToggleButton
+        {
+            Style = (Style)FindResource("HeaderButton"),
+            Width = 26,
+            Height = 26,
+            Content = Icons.PathIcon(Icons.Armour, 14),
+            Margin = new Thickness(8, 0, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        DockPanel.SetDock(_armour, Dock.Right);
+        Header.Children.Insert(1, battery);
+        Header.Children.Insert(2, _armour);
+
+        _modeMenu = new PerformanceMenu(_performance) { Margin = new Thickness(0, -4, 0, 0) };
+        Panel.SetZIndex(_modeMenu, 10);
+        BodyHost.Children.Add(_modeMenu);
+        _armour.Click += (_, _) =>
+        {
+            // The button only lights up while its menu is open; it is not a tab.
+            _armour.IsChecked = false;
+            _modeMenu.Toggle();
+        };
+        _modeMenu.OpenChanged += () => _armour.Tag = _modeMenu.IsOpen ? "menu-open" : null;
+        // A click anywhere else in the panel folds the menu away.
+        ExpandedLayer.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (_modeMenu.IsOpen && !_modeMenu.IsMouseOver && !_armour.IsMouseOver)
+                _modeMenu.Close();
+        };
+        _performance.Changed += _ => SyncArmour();
+        SyncArmour();
+    }
+
+    // The armour wears the colour of the mode in use.
+    void SyncArmour()
+    {
+        _armour.Visibility = _performance.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
+        if (!_performance.IsAvailable)
+            return;
+        _armour.Foreground = PerformanceMenu.ColorOf(_performance.Mode);
+        _armour.ToolTip = $"Operating mode: {PerformanceModeService.NameOf(_performance.Mode)}";
+    }
+
     // ---------------------------------------------------------------- App switcher
 
     // A header button beside the control centre: scroll over it to step through the open apps, front to back, each one
@@ -1292,7 +1366,9 @@ public partial class IslandWindow : Window, IIslandHost
             Style = (Style)FindResource("HeaderButton"),
             Content = new Grid { Children = { _switchGlyph, _switchIcon } },
             ToolTip = "Switch apps: scroll here, or click for the previous app",
-            Margin = new Thickness(10, 0, 0, 0),
+            Width = TabSize,
+            Height = TabSize,
+            Margin = new Thickness(TabGap, 0, 0, 0),
         };
         button.Click += (_, _) =>
         {
@@ -1616,7 +1692,7 @@ public partial class IslandWindow : Window, IIslandHost
                         new MediaTrack { SessionId = "browser#2", AppName = "Brave", Title = "How rockets land", Artist = "Science Channel", Duration = TimeSpan.FromMinutes(12) },
                     });
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" or "modes" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
@@ -1625,6 +1701,8 @@ public partial class IslandWindow : Window, IIslandHost
                 ApplyPanelFade();
                 if (target == "arrange")
                     _controlView.Arrange();
+                if (target == "modes")
+                    _modeMenu.Open();
                 if (Enum.TryParse<QuickListCard.ListKind>(target, ignoreCase: true, out var list) && list != QuickListCard.ListKind.None)
                     _controlView.OpenList(list);
                 break;
@@ -1700,7 +1778,7 @@ public partial class IslandWindow : Window, IIslandHost
         if (_hwnd != IntPtr.Zero)
             Native.RemoveClipboardFormatListener(_hwnd);
         _screen?.Dispose();
-        foreach (var disposable in new IDisposable[] { _systemOsd, _mediaView, _media, _notifications, _brightness, _power, _bluetooth, _usage })
+        foreach (var disposable in new IDisposable[] { _systemOsd, _mediaView, _media, _notifications, _brightness, _power, _performance, _bluetooth, _usage })
         {
             try
             {

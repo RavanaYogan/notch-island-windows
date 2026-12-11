@@ -69,6 +69,7 @@ public static class Icons
     public const string Leaf = "";
     public const string Speed = "";
     public const string Balance = "";
+    public const string Lightning = "\uE945";
     public const string Repeat = "\uE8EE";
     public const string Globe = "\uE774";
     public const string Home = "\uE80F";
@@ -96,7 +97,16 @@ public static class Icons
     public static readonly Geometry Sparkle = Freeze(Geometry.Parse(
         "M8,0 C8.6,4.6 11.4,7.4 16,8 C11.4,8.6 8.6,11.4 8,16 C7.4,11.4 4.6,8.6 0,8 C4.6,7.4 7.4,4.6 8,0 Z"));
 
-    public static readonly Geometry Shelf = Freeze(Geometry.Parse(
+    // Four panes, for the laptop's Windows operating mode.
+    public static readonly Geometry WindowsPanes = Freeze(Geometry.Parse(
+        "M1,1 H7.3 V7.3 H1 Z M8.7,1 H15 V7.3 H8.7 Z M1,8.7 H7.3 V15 H1 Z M8.7,8.7 H15 V15 H8.7 Z"));
+
+    // A shield with a double chevron cut out of it: the armour button for the laptop's operating modes.
+    public static readonly Geometry Armour = Freeze(Geometry.Parse(
+        "F0 M8,0.6 L14.4,2.9 V7.6 C14.4,11.4 11.7,14.2 8,15.5 C4.3,14.2 1.6,11.4 1.6,7.6 V2.9 Z " +
+        "M4.6,4.6 L8,7.6 L11.4,4.6 V6.9 L8,9.9 L4.6,6.9 Z M4.6,8.3 L8,11.3 L11.4,8.3 V10.1 L8,13.1 L4.6,10.1 Z"));
+
+    public static readonly Geometry Shelf =Freeze(Geometry.Parse(
         "M7,1 H9 V5 H11.5 L8,8.5 L4.5,5 H7 Z M1,9.5 H5 L6,11.5 H10 L11,9.5 H15 V14 A1,1 0 0 1 14,15 H2 A1,1 0 0 1 1,14 Z"));
 
     static Geometry Freeze(Geometry g)

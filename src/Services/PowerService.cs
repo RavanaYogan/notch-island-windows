@@ -26,6 +26,9 @@ public sealed class PowerService : IDisposable
     // Raised on the UI thread when the charger is plugged in (true) or out (false).
     public event Action<bool> PluggedChanged;
 
+    // Raised on the UI thread when the battery level or the charger changes, for the header's battery.
+    public event Action Changed;
+
     public void Start()
     {
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -45,9 +48,13 @@ public sealed class PowerService : IDisposable
         HasBattery = (status.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0 && status.BatteryLifePercent <= 1;
         if (!HasBattery)
             return;
-        Level = Math.Clamp(status.BatteryLifePercent, 0, 1);
+        double level = Math.Clamp(status.BatteryLifePercent, 0, 1);
         bool plugged = status.PowerLineStatus == PowerLineStatus.Online;
+        bool changed = level != Level || plugged != IsPluggedIn;
+        Level = level;
         IsPluggedIn = plugged;
+        if (changed)
+            Changed?.Invoke();
         // The first reading only sets the baseline, so starting the app never announces anything.
         if (_plugged == null)
         {
