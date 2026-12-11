@@ -74,6 +74,9 @@ public sealed class NotchSettings
         ["quickSettings"] = true,
         ["slimOverMaximized"] = false,
         ["startWithWindows"] = false,
+        // Once a day, ask GitHub whether a newer release is out, and show a short pill when it is.
+        ["updateCheck"] = true,
+        ["updateCheckedAt"] = "",
         ["githubUser"] = "",
         ["terminalShell"] = "powershell",
         ["webHome"] = "https://www.bing.com",
@@ -122,7 +125,7 @@ public sealed class NotchSettings
     };
 
     // Keys the reset button leaves alone, like the GNOME version keeps the clock format.
-    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader", "agentSessions", "rendering", "performanceModeAc", "performanceModeDc" };
+    static readonly HashSet<string> KeptOnReset = new() { "clock24h", "startWithWindows", "githubUser", "webHome", "usageCredentials", "usageEndpoint", "usageHeader", "agentSessions", "rendering", "performanceModeAc", "performanceModeDc", "updateCheckedAt" };
 
     readonly string _directory;
     readonly string _path;

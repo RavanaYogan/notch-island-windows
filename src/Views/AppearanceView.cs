@@ -20,6 +20,7 @@ public sealed class AppearanceView : Grid, IPanelView
     readonly NotchSettings _settings;
     readonly List<(string Key, string Value, Border Frame, TextBlock Label)> _choices = new();
     readonly ToggleSwitch _startup;
+    readonly ToggleSwitch _updates;
 
     public AppearanceView(NotchSettings settings)
     {
@@ -59,11 +60,17 @@ public sealed class AppearanceView : Grid, IPanelView
         var startup = SwitchRow("Start with Windows", "Open the notch on its own when you sign in to Windows.", _startup);
         startup.Margin = new Thickness(0, 8, 0, 0);
 
+        _updates = new ToggleSwitch(_settings.GetBool("updateCheck"));
+        _updates.Toggled += on => _settings.Set("updateCheck", on);
+        var updates = SwitchRow("Check for updates", "Once a day, ask GitHub for a newer release and show a short pill when there is one.", _updates);
+        updates.Margin = new Thickness(0, 8, 0, 0);
+
         var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
         stack.Children.Add(shape);
         stack.Children.Add(progress);
         stack.Children.Add(lastRow);
         stack.Children.Add(startup);
+        stack.Children.Add(updates);
         Children.Add(stack);
 
         _settings.Changed += key =>
@@ -72,6 +79,8 @@ public sealed class AppearanceView : Grid, IPanelView
             // The tray menu can change it too.
             if (key == "startWithWindows")
                 _startup.IsOn = _settings.GetBool("startWithWindows");
+            if (key == "updateCheck")
+                _updates.IsOn = _settings.GetBool("updateCheck");
         };
         SyncChoices();
     }

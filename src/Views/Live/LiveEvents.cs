@@ -109,6 +109,42 @@ public static class LiveEvents
     public const double ChargeHeight = 34;
     public const double DeviceWidth = 360;
     public const double DeviceHeight = 72;
+    public const double UpdateWidth = 330;
+    public const double UpdateHeight = 42;
+
+    // "Update 2.3.0 available" with a button that opens the release page. Nothing is downloaded here.
+    public static FrameworkElement UpdateAvailable(string version, Action open)
+    {
+        var icon = Icons.Glyph(Icons.Download, 15, new SolidColorBrush(Green));
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        var label = new TextBlock
+        {
+            Text = $"Update {version} available",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(9, 0, 10, 0),
+        };
+        var button = new Button
+        {
+            Content = "Get it",
+            Padding = new Thickness(14, 4, 14, 4),
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Open the release page",
+        };
+        button.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
+        button.Click += (_, _) => open();
+        var row = new DockPanel { LastChildFill = true, Margin = new Thickness(18, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(icon, Dock.Left);
+        DockPanel.SetDock(button, Dock.Right);
+        row.Children.Add(icon);
+        row.Children.Add(button);
+        row.Children.Add(label);
+        SlideIn(label, -10, 80);
+        return row;
+    }
 
     // "Charging" on the left; on the right the percentage counts up as the green battery fills and the bolt pops.
     public static FrameworkElement Charging(bool plugged, double level)

@@ -99,6 +99,9 @@ Each choice is shown as a picture to click and is saved at once:
 - Background: the cover's colours behind the music card, or the plain surface.
 - Visualizer: pixels or bars beside the artwork on the media pill.
 - Start with Windows: an on/off switch that opens the notch when you sign in. The tray menu has the same option.
+- Check for updates: on by default. About once a day the app asks GitHub for the latest release. When it is newer,
+  the notch shows a short "Update 2.3.0 available" pill with a **Get it** button that opens the release page. The
+  pill stays while the pointer is on it. Nothing is downloaded or installed for you: get the zip from the page.
 
 **App switcher** (beside the control centre's icon)
 - Scroll over it to step through your open apps, front to back. Each one comes to the front as it comes up, with
@@ -142,6 +145,9 @@ Pixel; those names belong to their owners and are mentioned here only to help pe
 2. Extract it anywhere, for example `%LOCALAPPDATA%\Programs\NotchIsland`.
 3. Run `NotchIsland.exe`. No .NET install is needed.
 
+To update, download the newer zip and extract it over the old folder while the app is closed. Your settings stay
+in `%APPDATA%\notch-island`. The notch tells you when a newer release is out (see **Check for updates**).
+
 ## Build and run
 
 ```powershell
@@ -168,7 +174,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `home`, `modes`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `power`, `arrange`, `island`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `update`, `home`, `modes`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `power`, `arrange`, `island`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
@@ -192,9 +198,10 @@ Everything else (clipboard history, notifications, media details) is kept in mem
 
 ## Privacy
 
-Notch Island works entirely on your PC. It sends nothing over the network, has no telemetry and no accounts. The one
-exception is the AI usage tab: it is off by default and only connects to an HTTPS address you enter yourself. See
-[SECURITY.md](SECURITY.md).
+Notch Island works entirely on your PC. It has no telemetry and no accounts. It makes two kinds of network
+request. Once a day it reads the public list of its own releases from GitHub to see whether an update is out;
+turn **Check for updates** off in the Appearance tab to stop it. The AI usage tab is off by default and only
+connects to an HTTPS address you enter yourself. See [SECURITY.md](SECURITY.md).
 
 ## Project layout
 

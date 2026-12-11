@@ -5,7 +5,7 @@ This is an overview. It will be expanded as the project grows.
 ## Principles
 
 - **Local only.** Notch Island runs entirely on your PC. It has no telemetry, analytics, crash reporting, accounts or
-  automatic updates.
+  automatic installs. It can tell you when a newer release is out, but you download and run it yourself.
 - **No secrets in the repository.** Every address, credential path and header the app can use starts out empty, and
   only you can set them.
 - **Least privilege.** It runs as your normal user and never asks to run as administrator. It changes only your own
@@ -13,9 +13,16 @@ This is an overview. It will be expanded as the project grows.
 
 ## Network
 
-The app makes no network connections by default.
+The app makes one network request by default: the **update check**.
 
-The only exception is the optional **AI usage** tab:
+- About once a day it reads `https://api.github.com/repos/RavanaYogan/notch-island-windows/releases/latest`, the
+  public list of this project's releases. It sends no data about your PC or how you use it.
+- When a newer version is out, the notch shows a pill whose button opens that release's page on github.com in your
+  browser. Nothing is downloaded or run by the app.
+- Turn it off with **Check for updates** in the Appearance tab, or `"updateCheck": false` in the settings.
+- Image renders made with `--snapshot` never run this check.
+
+The only other connection is the optional **AI usage** tab:
 
 - It is off until you enter a usage address in the settings.
 - Only `https://` addresses are accepted.
