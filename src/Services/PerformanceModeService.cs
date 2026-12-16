@@ -33,6 +33,9 @@ public sealed class PerformanceModeService : IDisposable
     const uint Failed = 0xFFFFFFFF;
     const int PolicyPerformance = 0, PolicyTurbo = 1, PolicySilent = 2;
     const string ArmouryKey = @"SOFTWARE\ASUS\Armoury Crate Service\ThrottlePlugin\ROG ATKStatus";
+    // Newer Armoury Crate keeps the mode picked in its own window here, one bit per mode in its tab order, and no longer
+    // updates the ATKStatus values above.
+    const string ArmouryExternalKey = @"SOFTWARE\ASUS\Armoury Crate Service\ThrottlePlugin\External";
 
     // Windows' power mode overlays (Settings > System > Power > Power mode).
     static readonly Guid BestEfficiency = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
@@ -47,7 +50,7 @@ public sealed class PerformanceModeService : IDisposable
     readonly object _firmware = new();
     bool _sample;
     bool? _pluggedIn;
-    int? _armouryAc, _armouryDc;
+    int? _armouryAc, _armouryDc, _armourySelected;
     int _appliedPolicy = -1;
     // When a mode was last put into the firmware here. Armoury Crate can put its own mode back right after; within this
     // window that is undone, later a firmware change is taken as Fn+F5.
@@ -119,9 +122,20 @@ public sealed class PerformanceModeService : IDisposable
                 IsAvailable = true;
                 Log.Info($"operating modes: {string.Join(", ", modes.Select(NameOf))}");
                 (_armouryAc, _armouryDc) = ReadArmoury();
+                _armourySelected = ReadArmourySelected();
                 _pluggedIn = PluggedIn();
-                // A mode picked here before is put back; otherwise the one Armoury Crate has on now is shown as is.
-                ShowSource(apply: Saved(_pluggedIn.Value) != null, announce: false);
+                if (FromSelected(_armourySelected) is PerformanceMode armouryMode)
+                {
+                    // Armoury Crate is in charge of the mode: show the one it has on, as is.
+                    Log.Info($"Armoury Crate mode: {NameOf(armouryMode)}");
+                    _settings.Set(_pluggedIn.Value ? "performanceModeAc" : "performanceModeDc", Key(armouryMode));
+                    ShowSource(apply: false, announce: false);
+                }
+                else
+                {
+                    // A mode picked here before is put back; otherwise the one Armoury Crate has on now is shown as is.
+                    ShowSource(apply: Saved(_pluggedIn.Value) != null, announce: false);
+                }
                 SystemEvents.PowerModeChanged += OnPowerModeChanged;
                 SystemEvents.PowerModeChanged += OnResume;
                 _watch.Start();
@@ -238,6 +252,14 @@ public sealed class PerformanceModeService : IDisposable
         }
         _armouryAc = ac;
         _armouryDc = dc;
+        int? selected = ReadArmourySelected();
+        if (selected != _armourySelected && FromSelected(selected) is PerformanceMode selectedMode)
+        {
+            Log.Info($"Armoury Crate mode: {NameOf(selectedMode)}");
+            _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", Key(selectedMode));
+            outside = true;
+        }
+        _armourySelected = selected;
         if (outside)
         {
             // Armoury Crate has already put it into effect.
@@ -372,6 +394,28 @@ public sealed class PerformanceModeService : IDisposable
         PolicySilent => PerformanceMode.Silent,
         _ => null,
     };
+
+    static PerformanceMode? FromSelected(int? selected) => selected switch
+    {
+        1 => PerformanceMode.Windows,
+        2 => PerformanceMode.Silent,
+        4 => PerformanceMode.Performance,
+        8 => PerformanceMode.Turbo,
+        _ => null,
+    };
+
+    static int? ReadArmourySelected()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(ArmouryExternalKey);
+            return key?.GetValue("SelectedMode") as int?;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     static string Key(PerformanceMode mode) => NameOf(mode).ToLowerInvariant();
 
