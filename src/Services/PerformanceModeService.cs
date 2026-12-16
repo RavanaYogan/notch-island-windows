@@ -128,7 +128,7 @@ public sealed class PerformanceModeService : IDisposable
                 {
                     // Armoury Crate is in charge of the mode: show the one it has on, as is.
                     Log.Info($"Armoury Crate mode: {NameOf(armouryMode)}");
-                    _settings.Set(_pluggedIn.Value ? "performanceModeAc" : "performanceModeDc", Key(armouryMode));
+                    Remember(armouryMode, _pluggedIn.Value);
                     ShowSource(apply: false, announce: false);
                 }
                 else
@@ -151,7 +151,7 @@ public sealed class PerformanceModeService : IDisposable
         if (!IsAvailable || !Modes.Contains(mode))
             return;
         bool plugged = _pluggedIn ?? PluggedIn();
-        _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", Key(mode));
+        Remember(mode, plugged);
         bool changed = mode != Mode;
         Mode = mode;
         _reapplied = 0;
@@ -164,14 +164,37 @@ public sealed class PerformanceModeService : IDisposable
     void ShowSource(bool apply, bool announce)
     {
         bool plugged = _pluggedIn ?? PluggedIn();
-        var mode = Saved(plugged) ?? FromPolicy(plugged ? _armouryAc : _armouryDc) ?? PerformanceMode.Performance;
+        var mode = Saved(plugged) ?? ArmouryMode(plugged) ?? PerformanceMode.Performance;
         bool changed = mode != Mode;
         Mode = mode;
         if (apply)
             Apply(setWindowsPowerMode: true);
         if (changed)
+        {
+            if (announce)
+                Log.Info($"operating mode pill: {NameOf(mode)}");
             Changed?.Invoke(announce);
+        }
     }
+
+    // Keeps the mode for the power source in use. Where Armoury Crate has a single selected mode for both sources, it
+    // is kept for both, so plugging in or out does not bring an older pick back.
+    void Remember(PerformanceMode mode, bool plugged)
+    {
+        string key = Key(mode);
+        if (_armourySelected != null)
+        {
+            _settings.Set("performanceModeAc", key);
+            _settings.Set("performanceModeDc", key);
+        }
+        else
+            _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", key);
+    }
+
+    // The mode Armoury Crate has on now. Newer versions keep it in SelectedMode and leave the older per-source values
+    // stale, so those are read only where SelectedMode is missing.
+    PerformanceMode? ArmouryMode(bool plugged) =>
+        _armourySelected != null ? FromSelected(_armourySelected) : FromPolicy(plugged ? _armouryAc : _armouryDc);
 
     PerformanceMode? Saved(bool plugged) => Parse(_settings.GetString(plugged ? "performanceModeAc" : "performanceModeDc")) is PerformanceMode mode && Modes.Contains(mode) ? mode : null;
 
@@ -240,25 +263,32 @@ public sealed class PerformanceModeService : IDisposable
         var (ac, dc) = ReadArmoury();
         bool plugged = _pluggedIn ?? PluggedIn();
         bool outside = false;
-        if (ac != _armouryAc && FromPolicy(ac) is PerformanceMode acMode)
+        int? selected = ReadArmourySelected();
+        if (selected != null)
         {
-            _settings.Set("performanceModeAc", Key(acMode));
-            outside |= plugged;
+            // SelectedMode is what Armoury Crate's window and Fn+F5 move; the per-source values are stale there.
+            if (selected != _armourySelected && FromSelected(selected) is PerformanceMode selectedMode)
+            {
+                Log.Info($"Armoury Crate mode: {NameOf(selectedMode)} (SelectedMode {selected})");
+                Remember(selectedMode, plugged);
+                outside = true;
+            }
         }
-        if (dc != _armouryDc && FromPolicy(dc) is PerformanceMode dcMode)
+        else
         {
-            _settings.Set("performanceModeDc", Key(dcMode));
-            outside |= !plugged;
+            if (ac != _armouryAc && FromPolicy(ac) is PerformanceMode acMode)
+            {
+                _settings.Set("performanceModeAc", Key(acMode));
+                outside |= plugged;
+            }
+            if (dc != _armouryDc && FromPolicy(dc) is PerformanceMode dcMode)
+            {
+                _settings.Set("performanceModeDc", Key(dcMode));
+                outside |= !plugged;
+            }
         }
         _armouryAc = ac;
         _armouryDc = dc;
-        int? selected = ReadArmourySelected();
-        if (selected != _armourySelected && FromSelected(selected) is PerformanceMode selectedMode)
-        {
-            Log.Info($"Armoury Crate mode: {NameOf(selectedMode)}");
-            _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", Key(selectedMode));
-            outside = true;
-        }
         _armourySelected = selected;
         if (outside)
         {
@@ -268,6 +298,7 @@ public sealed class PerformanceModeService : IDisposable
             if (mode != Mode)
             {
                 Mode = mode;
+                Log.Info($"operating mode pill: {NameOf(mode)}");
                 Changed?.Invoke(true);
             }
         }
@@ -307,7 +338,7 @@ public sealed class PerformanceModeService : IDisposable
                 {
                     Log.Info($"firmware moved to {NameOf(mode)}");
                     _appliedPolicy = current;
-                    _settings.Set((_pluggedIn ?? PluggedIn()) ? "performanceModeAc" : "performanceModeDc", Key(mode));
+                    Remember(mode, _pluggedIn ?? PluggedIn());
                     if (mode != Mode)
                     {
                         Mode = mode;
