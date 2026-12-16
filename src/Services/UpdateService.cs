@@ -20,6 +20,9 @@ public sealed class UpdateService : IDisposable
     static readonly TimeSpan CheckEvery = TimeSpan.FromDays(1);
     static readonly TimeSpan FirstWait = TimeSpan.FromMinutes(1);
     static readonly TimeSpan RetryWait = TimeSpan.FromHours(1);
+    // Declared before Http: static fields start in the order written, and CreateClient reads Current.
+    // The version this copy was built as, from the project file.
+    public static Version Current { get; } = Trim(typeof(UpdateService).Assembly.GetName().Version);
     static readonly HttpClient Http = CreateClient();
 
     readonly NotchSettings _settings;
@@ -36,9 +39,6 @@ public sealed class UpdateService : IDisposable
             Schedule(ok ? null : RetryWait);
         };
     }
-
-    // The version this copy was built as, from the project file.
-    public static Version Current { get; } = Trim(typeof(UpdateService).Assembly.GetName().Version);
 
     public event Action<UpdateInfo> Available;
 
