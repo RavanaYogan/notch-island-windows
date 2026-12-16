@@ -106,12 +106,14 @@ public sealed class AppearanceView : Grid, IPanelView
         stack.Children.Add(startup);
         stack.Children.Add(updates);
         // The options are taller than most screens leave room for under the notch, so they scroll inside the panel
-        // (the wheel or the thin bar at the right) instead of running off the bottom of the screen.
+        // instead of running off the bottom of the screen.
         _scroller = new ScrollViewer
         {
             Style = (Style)Application.Current.FindResource("ThinScrollViewer"),
             Content = stack,
             PanningMode = PanningMode.VerticalOnly,
+            // Scrolls with the wheel, the touchpad or touch; no bar is drawn.
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
         };
         FitHeight();
         Children.Add(_scroller);
