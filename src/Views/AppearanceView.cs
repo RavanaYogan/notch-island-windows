@@ -14,6 +14,9 @@ namespace NotchIsland.Views;
 public sealed class AppearanceView : Grid, IPanelView
 {
     const double PreviewHeight = 40;
+    const double FrameRadius = 9;
+    const double FrameBorder = 2;
+    const double InnerRadius = FrameRadius - FrameBorder;
     static readonly Color SampleTint = Color.FromRgb(0xff, 0x7a, 0x59);
     static readonly Brush PreviewBack = Icons.BrushOf("#1c1c1e");
 
@@ -21,6 +24,8 @@ public sealed class AppearanceView : Grid, IPanelView
     readonly List<(string Key, string Value, Border Frame, TextBlock Label)> _choices = new();
     readonly ToggleSwitch _startup;
     readonly ToggleSwitch _updates;
+    readonly ToggleSwitch _alertIcons;
+    readonly ToggleSwitch _alertDynamic;
 
     public AppearanceView(NotchSettings settings)
     {
@@ -55,6 +60,29 @@ public sealed class AppearanceView : Grid, IPanelView
         lastRow.Children.Add(visualizer);
         progress.Margin = new Thickness(0, 8, 0, 0);
 
+        var animation = Group("Pop-up animation", "How a notification arrives in the notch.", 4,
+            Choice("alertAnimation", "smooth", "Smooth", AnimationPreview("smooth")),
+            Choice("alertAnimation", "slide", "Slide", AnimationPreview("slide")),
+            Choice("alertAnimation", "pop", "Pop", AnimationPreview("pop")),
+            Choice("alertAnimation", "bounce", "Bounce", AnimationPreview("bounce")));
+        animation.Margin = new Thickness(0, 8, 0, 0);
+
+        var closedNotch = Group("Closed notch", "What the resting notch shows for unread notifications.", 3,
+            Choice("closedBadge", "number", "Number", ClosedNotchPreview("number")),
+            Choice("closedBadge", "icon", "App icon", ClosedNotchPreview("icon")),
+            Choice("closedBadge", "off", "Off", ClosedNotchPreview("off")));
+        closedNotch.Margin = new Thickness(0, 8, 0, 0);
+
+        _alertIcons = new ToggleSwitch(_settings.GetBool("alertIcons"));
+        _alertIcons.Toggled += on => _settings.Set("alertIcons", on);
+        var alertIcons = SwitchRow("App icons", "Show the app's icon on pop-ups and in the notification lists.", _alertIcons);
+        alertIcons.Margin = new Thickness(0, 8, 0, 0);
+
+        _alertDynamic = new ToggleSwitch(_settings.GetBool("alertDynamic"));
+        _alertDynamic.Toggled += on => _settings.Set("alertDynamic", on);
+        var alertDynamic = SwitchRow("Dynamic pop-ups", "Pop-ups grow to fit the whole message instead of one short line.", _alertDynamic);
+        alertDynamic.Margin = new Thickness(0, 8, 0, 0);
+
         _startup = new ToggleSwitch(_settings.GetBool("startWithWindows"));
         _startup.Toggled += on => _settings.Set("startWithWindows", on);
         var startup = SwitchRow("Start with Windows", "Open the notch on its own when you sign in to Windows.", _startup);
@@ -69,6 +97,10 @@ public sealed class AppearanceView : Grid, IPanelView
         stack.Children.Add(shape);
         stack.Children.Add(progress);
         stack.Children.Add(lastRow);
+        stack.Children.Add(animation);
+        stack.Children.Add(closedNotch);
+        stack.Children.Add(alertIcons);
+        stack.Children.Add(alertDynamic);
         stack.Children.Add(startup);
         stack.Children.Add(updates);
         Children.Add(stack);
@@ -81,6 +113,10 @@ public sealed class AppearanceView : Grid, IPanelView
                 _startup.IsOn = _settings.GetBool("startWithWindows");
             if (key == "updateCheck")
                 _updates.IsOn = _settings.GetBool("updateCheck");
+            if (key == "alertIcons")
+                _alertIcons.IsOn = _settings.GetBool("alertIcons");
+            if (key == "alertDynamic")
+                _alertDynamic.IsOn = _settings.GetBool("alertDynamic");
         };
         SyncChoices();
     }
@@ -133,14 +169,16 @@ public sealed class AppearanceView : Grid, IPanelView
     FrameworkElement Choice(string key, string value, string label, FrameworkElement preview)
     {
         preview.IsHitTestVisible = false;
+        // WPF clips a border's children to a square, so the picture is cut to the frame's rounded inner edge here.
+        var inner = new Border { Child = preview };
+        inner.SizeChanged += (_, _) => inner.Clip = new RectangleGeometry(new Rect(0, 0, inner.ActualWidth, inner.ActualHeight), InnerRadius, InnerRadius);
         var frame = new Border
         {
             Height = PreviewHeight,
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(2),
+            CornerRadius = new CornerRadius(FrameRadius),
+            BorderThickness = new Thickness(FrameBorder),
             Background = PreviewBack,
-            ClipToBounds = true,
-            Child = preview,
+            Child = inner,
         };
         var text = new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         // A plain clickable area, so the picture stretches to its share of the row.
@@ -297,5 +335,105 @@ public sealed class AppearanceView : Grid, IPanelView
             VerticalAlignment = VerticalAlignment.Center,
             Child = inside,
         };
+    }
+
+    // The resting pill with ghost copies trailing it, which show how a pop-up arrives: from above, from a smaller
+    // size, or with a bounce.
+    static FrameworkElement AnimationPreview(string animation)
+    {
+        var wallpaper = new Border
+        {
+            Background = new LinearGradientBrush(Color.FromRgb(0x2f, 0x4a, 0x78), Color.FromRgb(0x7a, 0x48, 0x8a), 20),
+        };
+        var stack = new Grid();
+        Border PillOf(double width, double height, double offset, double opacity) => new Border
+        {
+            Width = width,
+            Height = height,
+            CornerRadius = new CornerRadius(height / 2),
+            Background = Brushes.Black,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+            BorderThickness = new Thickness(0.8),
+            Opacity = opacity,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransform = new TranslateTransform(0, offset),
+        };
+        switch (animation)
+        {
+            case "slide":
+                stack.Children.Add(PillOf(46, 14, -11, 0.3));
+                stack.Children.Add(PillOf(46, 14, -6, 0.55));
+                break;
+            case "pop":
+                stack.Children.Add(PillOf(26, 8, 0, 0.35));
+                stack.Children.Add(PillOf(36, 11, 0, 0.6));
+                break;
+            case "bounce":
+                stack.Children.Add(PillOf(46, 14, 8, 0.3));
+                stack.Children.Add(PillOf(46, 14, -5, 0.55));
+                break;
+        }
+        var art = new Border
+        {
+            Width = 9,
+            Height = 9,
+            CornerRadius = new CornerRadius(3),
+            Background = new LinearGradientBrush(Color.FromRgb(0xff, 0x9f, 0x0a), Color.FromRgb(0xff, 0x37, 0x5f), 45),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(3, 0, 0, 0),
+        };
+        var pill = PillOf(46, 14, 0, 1);
+        pill.Child = art;
+        stack.Children.Add(pill);
+        return new Grid { Children = { wallpaper, stack } };
+    }
+
+    // The resting pill with its time and, beside it, the unread number or the app's icon.
+    static FrameworkElement ClosedNotchPreview(string badge)
+    {
+        var wallpaper = new Border
+        {
+            Background = new LinearGradientBrush(Color.FromRgb(0x2f, 0x4a, 0x78), Color.FromRgb(0x7a, 0x48, 0x8a), 20),
+        };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        content.Children.Add(new TextBlock { Text = "9:41", FontSize = 7, FontWeight = FontWeights.Bold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
+        if (badge == "number")
+        {
+            content.Children.Add(new Border
+            {
+                Background = Icons.BrushOf("#ff453a"),
+                CornerRadius = new CornerRadius(5),
+                MinWidth = 10,
+                Height = 10,
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = "3", FontSize = 6.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            });
+        }
+        else if (badge == "icon")
+        {
+            content.Children.Add(new Border
+            {
+                Width = 10,
+                Height = 10,
+                CornerRadius = new CornerRadius(3),
+                Margin = new Thickness(4, 0, 0, 0),
+                Background = new LinearGradientBrush(Color.FromRgb(0xff, 0x9f, 0x0a), Color.FromRgb(0xff, 0x37, 0x5f), 45),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        var pill = new Border
+        {
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
+            Background = Brushes.Black,
+            Padding = new Thickness(9, 0, 9, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content,
+        };
+        return new Grid { Children = { wallpaper, pill } };
     }
 }

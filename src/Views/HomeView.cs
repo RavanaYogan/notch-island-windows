@@ -99,6 +99,11 @@ public sealed class HomeView : Grid, IPanelView
         _usage.Changed += () => Dispatcher.BeginInvoke(SyncUsage);
         _agents.Changed += () => Dispatcher.BeginInvoke(SyncSessions);
         _notifications.Changed += () => Dispatcher.BeginInvoke(SyncNotifications);
+        _host.Settings.Changed += key =>
+        {
+            if (key == "alertIcons")
+                SyncNotifications();
+        };
         _stats.Sample();
         SyncClock();
         SyncSessions();
@@ -268,6 +273,8 @@ public sealed class HomeView : Grid, IPanelView
         var icon = Icons.AppTile(item.AppIcon, 30, Icons.Glyph(Icons.Info, 13));
         icon.VerticalAlignment = VerticalAlignment.Center;
         icon.Margin = new Thickness(0, 0, 10, 0);
+        if (!_host.Settings.GetBool("alertIcons"))
+            icon.Visibility = Visibility.Collapsed;
         var title = new TextBlock { Text = string.IsNullOrWhiteSpace(item.Title) ? item.AppName : item.Title, FontSize = 12.5, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
         title.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
         var body = new TextBlock { Text = (item.Body ?? "").Replace('\n', ' '), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };

@@ -102,6 +102,11 @@ Each choice is shown as a picture to click and is saved at once:
   Hearts.
 - Background: the cover's colours behind the music card, or the plain surface.
 - Visualizer: pixels or bars beside the artwork on the media pill.
+- Pop-up animation: how a notification arrives in the notch. Smooth, Slide, Pop or Bounce.
+- Closed notch: what the resting notch shows for unread notifications. The number, the newest app's icon, or nothing.
+- App icons: an on/off switch for the app's icon on pop-ups and in the notification lists.
+- Dynamic pop-ups: an on/off switch that lets a pop-up grow to fit the whole message, over up to four lines, instead
+  of one short line.
 - Start with Windows: an on/off switch that opens the notch when you sign in. The tray menu has the same option.
 - Check for updates: on by default. About once a day the app asks GitHub for the latest release. When it is newer,
   the notch shows a short "Update 2.3.0 available" pill with a **Get it** button that opens the release page. The

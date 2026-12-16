@@ -69,6 +69,14 @@ public sealed class NotchSettings
         ["equalizerSize"] = "medium",
         ["equalizerSpeed"] = "normal",
         ["alerts"] = true,
+        // How a notification pop-up arrives: smooth, slide, pop or bounce.
+        ["alertAnimation"] = "smooth",
+        // The app's icon on pop-ups and in the notification lists.
+        ["alertIcons"] = true,
+        // Pop-ups grow to fit the whole message instead of one short line.
+        ["alertDynamic"] = false,
+        // What the closed notch shows for unread notifications: the number, the newest app's icon, or nothing.
+        ["closedBadge"] = "number",
         ["osd"] = true,
         // Win+A opens the notch's control centre in place of Windows' quick settings.
         ["quickSettings"] = true,
@@ -111,6 +119,8 @@ public sealed class NotchSettings
         ["progressStyle"] = new[] { "wave", "pixels", "comet", "shape", "simple", "hearts", "dots" },
         ["mediaBackdrop"] = new[] { "cover", "plain" },
         ["pillVisualizer"] = new[] { "pixels", "bars" },
+        ["alertAnimation"] = new[] { "smooth", "slide", "pop", "bounce" },
+        ["closedBadge"] = new[] { "number", "icon", "off" },
         ["rendering"] = new[] { "software", "gpu" },
         ["pillSize"] = PillWidths.Keys.ToArray(),
         ["panelWidth"] = PanelWidths.Keys.ToArray(),
