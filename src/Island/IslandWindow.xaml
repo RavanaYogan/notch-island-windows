@@ -45,8 +45,18 @@
 
             <!-- Closed pill: the time -->
             <Grid x:Name="CompactLayer" Height="32" VerticalAlignment="Top">
-                <TextBlock x:Name="CompactTime" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
-                           Typography.NumeralAlignment="Tabular"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock x:Name="CompactTime" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Typography.NumeralAlignment="Tabular"/>
+                    <!-- Unread notifications: the number, or the newest app's icon, as chosen in Appearance. -->
+                    <Border x:Name="CompactBadge" Visibility="Collapsed" Background="#FF453A" CornerRadius="8" MinWidth="16" Height="16"
+                            Margin="7,0,0,0" Padding="4,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="CompactBadgeText" FontSize="10" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+                    <Image x:Name="CompactAppIcon" Visibility="Collapsed" Width="15" Height="15" Margin="7,0,0,0" VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                </StackPanel>
             </Grid>
 
             <!-- Closed pill while media plays: cover | title ... time | equaliser, over a glow in the cover's colour -->
@@ -71,9 +81,9 @@
 
             <!-- Island alert: icon, title, detail -->
             <Grid x:Name="AlertLayer" Width="420" Height="60" VerticalAlignment="Top" HorizontalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Margin="18,4,18,6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel x:Name="AlertRow" Orientation="Horizontal" Margin="18,4,18,6" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ContentControl x:Name="AlertIcon" Width="26" Height="26" Margin="0,0,12,0" VerticalAlignment="Center" Focusable="False"/>
-                    <StackPanel VerticalAlignment="Center" MaxWidth="330">
+                    <StackPanel x:Name="AlertTexts" VerticalAlignment="Center" MaxWidth="330">
                         <TextBlock x:Name="AlertTitle" FontSize="14" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="AlertDetail" FontSize="12" Foreground="#A1A1A6" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>

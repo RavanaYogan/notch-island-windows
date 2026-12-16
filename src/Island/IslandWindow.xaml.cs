@@ -37,6 +37,9 @@ public partial class IslandWindow : Window, IIslandHost
     const double MediaPillMaxWidth = 400;
     const double AlertWidth = 420;
     const double AlertHeight = 60;
+    const double DynamicAlertWidth = 480;
+    const double DynamicAlertTextWidth = 400;
+    const int DynamicAlertMaxLines = 4;
     const double NotificationAlertSeconds = 5;
     const double ActivityWidth = 300;
     const double ActivityBarWidth = 110;
@@ -85,6 +88,11 @@ public partial class IslandWindow : Window, IIslandHost
     readonly Spring _light = new(0);
     readonly Spring _crossfade = new(1);
     readonly Spring _contentPop = new(1);
+    double _alertWidth = AlertWidth;
+    double _alertHeight = AlertHeight;
+    double _entranceDrift = DriftPixels;
+    double _entranceScaleFrom = ContentScaleFrom;
+    SpringSpec _entranceSpring = SpringSpec.Pop;
     readonly Spring _panelFade = new(1);
     readonly Spring _pillBackdrop = new(0);
     readonly Dictionary<Mode, Layer> _layers = new();
@@ -266,9 +274,12 @@ public partial class IslandWindow : Window, IIslandHost
         _hasActivity = false;
         _activityTimer.Stop();
         AlertIcon.Content = IconOf(alert.Glyph, alert.Image, alert.PathIcon, 22, alert.IconBrush);
+        AlertIcon.Visibility = alert.Notification && !_settings.GetBool("alertIcons") ? Visibility.Collapsed : Visibility.Visible;
         AlertTitle.Text = alert.Title;
         AlertDetail.Text = alert.Detail;
         AlertDetail.Visibility = string.IsNullOrEmpty(alert.Detail) ? Visibility.Collapsed : Visibility.Visible;
+        FitAlert(alert.Notification && _settings.GetBool("alertDynamic"));
+        SetEntrance(alert.Notification ? _settings.GetString("alertAnimation") : "smooth");
         _hasAlert = true;
         Restart(_alertTimer, alert.Seconds);
         if (_mode != Mode.Expanded)
@@ -615,7 +626,11 @@ public partial class IslandWindow : Window, IIslandHost
 
         _settings.Changed += OnSettingChanged;
         _media.Changed += OnMediaChanged;
-        _notifications.Changed += () => _unreadDot.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _notifications.Changed += () =>
+        {
+            _unreadDot.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SyncClosedBadge();
+        };
         _notifications.Arrived += OnNotificationArrived;
         _agents.Changed += SyncAgentDot;
         _agents.StateChanged += OnAgentStateChanged;
@@ -847,6 +862,8 @@ public partial class IslandWindow : Window, IIslandHost
             return;
         var previous = _mode;
         _mode = mode;
+        if (mode != Mode.Alert)
+            SetEntrance("smooth");
 
         // Start the crossfade from wherever each layer is now, so a change mid-animation never jumps.
         var target = LayerOf(mode);
@@ -912,7 +929,7 @@ public partial class IslandWindow : Window, IIslandHost
         {
             Mode.Slim => (Math.Round(pill * 0.62), SlimHeight, SlimHeight / 2, 4),
             Mode.Media => (_mediaPillWidth, MediaPillHeight, MediaRadius, CompactEar),
-            Mode.Alert => (AlertWidth, AlertHeight, OpenRadius, OpenEar),
+            Mode.Alert => (_alertWidth, _alertHeight, OpenRadius, OpenEar),
             Mode.Event => (_eventWidth, _eventHeight, _eventHeight > 40 ? OpenRadius : MediaRadius, _eventHeight > 40 ? OpenEar : CompactEar),
             Mode.Activity => MediaLoaded ? (ActivityWidthNow, MediaPillHeight, MediaRadius, CompactEar) : (ActivityWidth, PillHeight, CompactRadius, CompactEar),
             Mode.Expanded => (ExpandedLayer.Width, Math.Max(PillHeight, ExpandedLayer.ActualHeight), OpenRadius, OpenEar),
@@ -1002,7 +1019,7 @@ public partial class IslandWindow : Window, IIslandHost
         moving |= _gap.Step(dt, SpringSpec.Fade);
         moving |= _light.Step(dt, SpringSpec.Fade);
         moving |= _crossfade.Step(dt, SpringSpec.Fade);
-        moving |= _contentPop.Step(dt, SpringSpec.Pop);
+        moving |= _contentPop.Step(dt, _entranceSpring);
         moving |= _pillBackdrop.Step(dt, SpringSpec.Fade);
 
         // Outgoing content shrinks, blurs and is gone within the first third; incoming content fades in at once,
@@ -1017,8 +1034,8 @@ public partial class IslandWindow : Window, IIslandHost
                 // Content that was already on screen (a change mid-animation) only finishes what is left.
                 double travel = 1 - layer.StartOpacity;
                 opacity = layer.StartOpacity + travel * p;
-                layer.Shift.Y = -DriftPixels * (1 - EaseOut(p)) * travel;
-                scale = 1 - (1 - ContentScaleFrom) * (1 - pop) * travel;
+                layer.Shift.Y = -_entranceDrift * (1 - EaseOut(p)) * travel;
+                scale = 1 - (1 - _entranceScaleFrom) * (1 - pop) * travel;
                 blur = ContentBlur * (1 - EaseOut(p)) * travel;
             }
             else
@@ -1358,7 +1375,47 @@ public partial class IslandWindow : Window, IIslandHost
         }
         string title = string.IsNullOrWhiteSpace(item.Title) ? (string.IsNullOrWhiteSpace(item.AppName) ? "Notification" : item.AppName) : item.Title;
         string detail = string.IsNullOrWhiteSpace(item.Body) ? item.AppName : item.Body.Replace('\n', ' ');
-        ShowAlert(new AlertInfo(Icons.Info, title, detail, NotificationAlertSeconds, Image: item.AppIcon));
+        ShowAlert(new AlertInfo(Icons.Info, title, detail, NotificationAlertSeconds, Image: item.AppIcon, Notification: true));
+    }
+
+    // A plain alert keeps one short line in a fixed box; a dynamic one wraps the whole message over a few lines in a
+    // wider, taller box.
+    void FitAlert(bool dynamic)
+    {
+        AlertDetail.TextWrapping = dynamic ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        AlertDetail.TextTrimming = dynamic ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+        AlertDetail.MaxHeight = dynamic ? AlertDetail.FontSize * 1.4 * DynamicAlertMaxLines : double.PositiveInfinity;
+        AlertTexts.MaxWidth = dynamic ? DynamicAlertTextWidth : 330;
+        AlertLayer.Width = dynamic ? DynamicAlertWidth : AlertWidth;
+        AlertLayer.Height = double.NaN;
+        AlertLayer.Measure(new Size(AlertLayer.Width, double.PositiveInfinity));
+        _alertWidth = AlertLayer.Width;
+        _alertHeight = dynamic ? Math.Max(AlertHeight, Math.Ceiling(AlertLayer.DesiredSize.Height)) : AlertHeight;
+        AlertLayer.Height = _alertHeight;
+    }
+
+    // How a pop-up arrives: it drifts in from above, grows from a smaller size, or does both with a livelier spring.
+    void SetEntrance(string animation)
+    {
+        (_entranceDrift, _entranceScaleFrom, _entranceSpring) = animation switch
+        {
+            "slide" => (22.0, 1.0, SpringSpec.Panel),
+            "pop" => (0.0, 0.7, SpringSpec.Pop),
+            "bounce" => (16.0, 0.8, new SpringSpec(0.5, 0.42)),
+            _ => (DriftPixels, ContentScaleFrom, SpringSpec.Pop),
+        };
+    }
+
+    // The closed notch shows the unread count, the newest unread app's icon, or nothing, as chosen in Appearance.
+    void SyncClosedBadge()
+    {
+        string choice = _settings.GetString("closedBadge");
+        int unread = _notifications.UnreadCount;
+        CompactBadge.Visibility = choice == "number" && unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CompactBadgeText.Text = unread > 99 ? "99+" : unread.ToString();
+        var newest = _notifications.Items.FirstOrDefault(item => item.AppIcon != null);
+        CompactAppIcon.Source = newest?.AppIcon;
+        CompactAppIcon.Visibility = choice == "icon" && unread > 0 && newest != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------------------------------------------------------- Header status: operating mode
@@ -1677,6 +1734,9 @@ public partial class IslandWindow : Window, IIslandHost
                 break;
             case "shape":
                 Retarget();
+                break;
+            case "closedBadge":
+                SyncClosedBadge();
                 break;
             case "pillVisualizer":
                 ApplyEqualizerLook();

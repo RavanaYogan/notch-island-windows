@@ -43,7 +43,8 @@ public sealed record AlertInfo(
     double Seconds,
     Brush IconBrush = null,
     ImageSource Image = null,
-    Geometry PathIcon = null);
+    Geometry PathIcon = null,
+    bool Notification = false);
 
 public sealed record ActivityInfo(
     string Glyph,

@@ -54,6 +54,11 @@ public sealed class NotificationsView : Grid, IPanelView
         Children.Add(stack);
 
         _feed.Changed += Rebuild;
+        _host.Settings.Changed += key =>
+        {
+            if (key == "alertIcons")
+                Rebuild();
+        };
         Rebuild();
     }
 
@@ -109,6 +114,8 @@ public sealed class NotificationsView : Grid, IPanelView
         FrameworkElement icon = Icons.AppTile(item.AppIcon, 36, Icons.PathIcon(Icons.Notifications, 15));
         icon.VerticalAlignment = VerticalAlignment.Top;
         icon.Margin = new Thickness(0, 2, 12, 0);
+        if (!_host.Settings.GetBool("alertIcons"))
+            icon.Visibility = Visibility.Collapsed;
 
         var app = new TextBlock { FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
         app.Text = $"{item.AppName}  ·  {Ago(item.Time)}";
