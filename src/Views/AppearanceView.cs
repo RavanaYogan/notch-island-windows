@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
@@ -24,6 +25,7 @@ public sealed class AppearanceView : Grid, IPanelView
     readonly List<(string Key, string Value, Border Frame, TextBlock Label)> _choices = new();
     readonly ToggleSwitch _startup;
     readonly ToggleSwitch _updates;
+    readonly ScrollViewer _scroller;
     readonly ToggleSwitch _alertIcons;
     readonly ToggleSwitch _alertDynamic;
 
@@ -103,7 +105,18 @@ public sealed class AppearanceView : Grid, IPanelView
         stack.Children.Add(alertDynamic);
         stack.Children.Add(startup);
         stack.Children.Add(updates);
-        Children.Add(stack);
+        // The options are taller than most screens leave room for under the notch, so they scroll inside the panel
+        // instead of running off the bottom of the screen.
+        _scroller = new ScrollViewer
+        {
+            Style = (Style)Application.Current.FindResource("ThinScrollViewer"),
+            Content = stack,
+            PanningMode = PanningMode.VerticalOnly,
+            // Scrolls with the wheel, the touchpad or touch; no bar is drawn.
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        };
+        FitHeight();
+        Children.Add(_scroller);
 
         _settings.Changed += key =>
         {
@@ -125,9 +138,14 @@ public sealed class AppearanceView : Grid, IPanelView
 
     public void SetActive(bool onScreen)
     {
-        if (onScreen)
-            SyncChoices();
+        if (!onScreen)
+            return;
+        SyncChoices();
+        FitHeight();
     }
+
+    // Leaves room for the notch's header above and a margin below, on whatever screen the notch is on now.
+    void FitHeight() => _scroller.MaxHeight = Math.Clamp(SystemParameters.WorkArea.Height - 190, 260, 640);
 
     // A rounded group: the setting's name, what it does, and its options side by side.
     static Border Group(string title, string description, int columns, params FrameworkElement[] options)
