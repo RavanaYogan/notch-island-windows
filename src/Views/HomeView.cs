@@ -294,11 +294,9 @@ public sealed class HomeView : Grid, IPanelView
     }
 
     // A labelled bar like notch-island's stats: name, a slim track filled to the level, the value, and an optional
-    // note under the bar (when a usage limit resets). It turns orange from 80% and red from 95%.
+    // note under the bar (when a usage limit resets). Green, then yellow, orange and red as it fills (LevelBar.PercentBrush).
     sealed class BarRow : Grid
     {
-        static readonly Brush WarningBrush = Icons.BrushOf("#ff9f0a");
-        static readonly Brush CriticalBrush = Icons.BrushOf("#ff453a");
         readonly Border _track = new() { Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
         readonly Border _fill = new() { Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
         readonly TextBlock _value = new() { FontSize = 12, FontWeight = FontWeights.Bold, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
@@ -336,12 +334,7 @@ public sealed class HomeView : Grid, IPanelView
         {
             _percent = Math.Clamp(double.IsFinite(percent) ? percent : 0, 0, 100);
             _value.Text = value;
-            if (_percent >= 95)
-                _fill.Background = CriticalBrush;
-            else if (_percent >= 80)
-                _fill.Background = WarningBrush;
-            else
-                _fill.SetResourceReference(Border.BackgroundProperty, "Accent");
+            _fill.Background = LevelBar.PercentBrush((int)_percent);
             Paint();
         }
 

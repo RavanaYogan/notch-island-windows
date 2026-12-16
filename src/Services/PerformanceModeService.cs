@@ -49,6 +49,14 @@ public sealed class PerformanceModeService : IDisposable
     bool? _pluggedIn;
     int? _armouryAc, _armouryDc;
     int _appliedPolicy = -1;
+    // When a mode was last put into the firmware here. Armoury Crate can put its own mode back right after; within this
+    // window that is undone, later a firmware change is taken as Fn+F5.
+    DateTime _appliedAt = DateTime.MinValue;
+    static readonly TimeSpan HoldWindow = TimeSpan.FromSeconds(20);
+    bool _reading;
+    int _reapplied;
+    // Set once a read right after a write gave back what was written: only then is the firmware's answer trusted.
+    volatile bool _readsBack;
 
     public PerformanceModeService(Dispatcher ui, NotchSettings settings)
     {
@@ -132,6 +140,7 @@ public sealed class PerformanceModeService : IDisposable
         _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", Key(mode));
         bool changed = mode != Mode;
         Mode = mode;
+        _reapplied = 0;
         Apply(setWindowsPowerMode: true);
         if (changed)
             Changed?.Invoke(false);
@@ -242,6 +251,64 @@ public sealed class PerformanceModeService : IDisposable
         }
         if (Mode == PerformanceMode.Windows)
             Apply(setWindowsPowerMode: false);
+        else if (!outside)
+            CheckFirmware();
+    }
+
+    // The firmware's profile is read back: one Armoury Crate put back just after a pick here is undone, one changed
+    // later (Fn+F5 without Armoury Crate) is shown.
+    void CheckFirmware()
+    {
+        if (_sample || _reading || _appliedPolicy < 0 || !_readsBack)
+            return;
+        _reading = true;
+        Task.Run(() =>
+        {
+            int? policy = ReadPolicy();
+            _ui.BeginInvoke(() =>
+            {
+                _reading = false;
+                if (policy is not int current || current == _appliedPolicy || Mode == PerformanceMode.Windows)
+                    return;
+                if (DateTime.UtcNow - _appliedAt < HoldWindow)
+                {
+                    if (_reapplied >= 3)
+                        return;
+                    _reapplied++;
+                    Log.Warn($"firmware went back to policy {current}, putting {NameOf(Mode)} again");
+                    var appliedAt = _appliedAt;
+                    _appliedPolicy = -1;
+                    Apply(setWindowsPowerMode: false);
+                    _appliedAt = appliedAt;
+                }
+                else if (FromPolicy(current) is PerformanceMode mode)
+                {
+                    Log.Info($"firmware moved to {NameOf(mode)}");
+                    _appliedPolicy = current;
+                    _settings.Set((_pluggedIn ?? PluggedIn()) ? "performanceModeAc" : "performanceModeDc", Key(mode));
+                    if (mode != Mode)
+                    {
+                        Mode = mode;
+                        Changed?.Invoke(true);
+                    }
+                }
+            });
+        });
+    }
+
+    static int? ReadPolicy()
+    {
+        try
+        {
+            uint status = Atk.Get(ThermalPolicyDevice);
+            if (status == Unsupported || status == Failed || (status & PresenceBit) == 0)
+                return null;
+            return (int)(status & 0xFF);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // Puts the mode into effect: the firmware profile, and Windows' power mode with it (except in Windows mode, where
@@ -266,13 +333,20 @@ public sealed class PerformanceModeService : IDisposable
         if (policy == _appliedPolicy)
             return;
         _appliedPolicy = policy;
+        _appliedAt = DateTime.UtcNow;
         Task.Run(() =>
         {
             lock (_firmware)
             {
                 try
                 {
-                    Atk.Set(ThermalPolicyDevice, (uint)policy);
+                    uint result = Atk.Set(ThermalPolicyDevice, (uint)policy);
+                    int? now = ReadPolicy();
+                    Log.Info($"{NameOf(mode)} mode: firmware policy {policy}, answer 0x{result:X}, reads back {(now?.ToString() ?? "nothing")}");
+                    if (now == policy)
+                        _readsBack = true;
+                    if (result != 1 && now != policy)
+                        throw new InvalidOperationException($"firmware answered 0x{result:X}");
                 }
                 catch (Exception e)
                 {
@@ -373,7 +447,8 @@ public sealed class PerformanceModeService : IDisposable
 
         public static uint Get(uint device) => BitConverter.ToUInt32(Call(Dsts, device, 0, 16), 0);
 
-        public static void Set(uint device, uint value) => Call(Devs, device, value, 4);
+        // The firmware answers 1 when it took the value.
+        public static uint Set(uint device, uint value) => BitConverter.ToUInt32(Call(Devs, device, value, 16), 0);
 
         static byte[] Call(uint method, uint device, uint value, int outputLength)
         {
