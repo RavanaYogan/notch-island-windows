@@ -652,7 +652,7 @@ public partial class IslandWindow : Window, IIslandHost
         _bluetooth.Connected += device =>
         {
             if (_settings.GetBool("alerts") && CanPop)
-                ShowEvent(LiveEvents.DeviceConnected(device.Name, device.Battery), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4);
+                ShowEvent(LiveEvents.DeviceConnected(device.Name, device.Battery, device.MinorClass), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 4);
         };
         _update.Available += info =>
         {
@@ -1806,7 +1806,13 @@ public partial class IslandWindow : Window, IIslandHost
             case "update" when _mode != Mode.Event:
                 ShowEvent(LiveEvents.UpdateAvailable("2.3.0", () => { }), LiveEvents.UpdateWidth, LiveEvents.UpdateHeight, 30, holdOnHover: true);
                 break;
-            case "charging" or "earbuds" or "update":
+            case "headphones" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.DeviceConnected("Sony WH-1000XM5", 54, 6), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
+                break;
+            case "speaker" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.DeviceConnected("JBL Flip 6", 15, 5), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
+                break;
+            case "charging" or "earbuds" or "headphones" or "speaker" or "update":
                 break;
             case "alert":
                 ShowAlert(new AlertInfo(Icons.Info, "Ravana", "Are you coming tonight? Bring the tickets and the charger.", 30));
