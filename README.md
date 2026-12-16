@@ -13,7 +13,7 @@ It is written from scratch in C# and WPF.
 > Version 2.4.5. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
 
 <p align="center">
-  <img src="docs/notch-island-demo.webp" width="720" alt="Notch Island demo: the notch opens into the media player, then the home panel with the calendar, AI usage and system stats, then a charging pill">
+  <img src="docs/notch-island-demo.webp" width="720" alt="Notch Island demo: the notch opens into Home, the music player, clipboard history, the control centre and the Appearance options, then shows a notification, a charging pill, an earbuds pop-up and an update notice">
 </p>
 
 ## Features
