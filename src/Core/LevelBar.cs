@@ -59,7 +59,7 @@ public sealed class LevelBar : Border
         }
     }
 
-    // Warning and critical colours used for CPU, RAM and usage bars.
+    // CPU, RAM and AI usage bars, as on Linux: green, yellow from 50%, orange from 65%, red from 80%.
     public static Brush PercentBrush(int percent) =>
-        percent >= 95 ? StateColors.Critical : percent >= 80 ? StateColors.Waiting : null;
+        percent >= 80 ? StateColors.Critical : percent >= 65 ? StateColors.Waiting : percent >= 50 ? StateColors.Warning : StateColors.Idle;
 }

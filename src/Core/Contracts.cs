@@ -59,6 +59,7 @@ public sealed record ActivityInfo(
 public static class StateColors
 {
     public static readonly Brush Waiting = Icons.BrushOf("#ff9f0a");
+    public static readonly Brush Warning = Icons.BrushOf("#ffcc00");
     public static readonly Brush Busy = Icons.BrushOf("#0a84ff");
     public static readonly Brush Idle = Icons.BrushOf("#30d158");
     public static readonly Brush Unknown = Icons.BrushOf("#8e8e93");

@@ -33,6 +33,9 @@ public sealed class PerformanceModeService : IDisposable
     const uint Failed = 0xFFFFFFFF;
     const int PolicyPerformance = 0, PolicyTurbo = 1, PolicySilent = 2;
     const string ArmouryKey = @"SOFTWARE\ASUS\Armoury Crate Service\ThrottlePlugin\ROG ATKStatus";
+    // Newer Armoury Crate keeps the mode picked in its own window here, one bit per mode in its tab order, and no longer
+    // updates the ATKStatus values above.
+    const string ArmouryExternalKey = @"SOFTWARE\ASUS\Armoury Crate Service\ThrottlePlugin\External";
 
     // Windows' power mode overlays (Settings > System > Power > Power mode).
     static readonly Guid BestEfficiency = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
@@ -47,8 +50,16 @@ public sealed class PerformanceModeService : IDisposable
     readonly object _firmware = new();
     bool _sample;
     bool? _pluggedIn;
-    int? _armouryAc, _armouryDc;
+    int? _armouryAc, _armouryDc, _armourySelected;
     int _appliedPolicy = -1;
+    // When a mode was last put into the firmware here. Armoury Crate can put its own mode back right after; within this
+    // window that is undone, later a firmware change is taken as Fn+F5.
+    DateTime _appliedAt = DateTime.MinValue;
+    static readonly TimeSpan HoldWindow = TimeSpan.FromSeconds(20);
+    bool _reading;
+    int _reapplied;
+    // Set once a read right after a write gave back what was written: only then is the firmware's answer trusted.
+    volatile bool _readsBack;
 
     public PerformanceModeService(Dispatcher ui, NotchSettings settings)
     {
@@ -111,9 +122,20 @@ public sealed class PerformanceModeService : IDisposable
                 IsAvailable = true;
                 Log.Info($"operating modes: {string.Join(", ", modes.Select(NameOf))}");
                 (_armouryAc, _armouryDc) = ReadArmoury();
+                _armourySelected = ReadArmourySelected();
                 _pluggedIn = PluggedIn();
-                // A mode picked here before is put back; otherwise the one Armoury Crate has on now is shown as is.
-                ShowSource(apply: Saved(_pluggedIn.Value) != null, announce: false);
+                if (FromSelected(_armourySelected) is PerformanceMode armouryMode)
+                {
+                    // Armoury Crate is in charge of the mode: show the one it has on, as is.
+                    Log.Info($"Armoury Crate mode: {NameOf(armouryMode)}");
+                    Remember(armouryMode, _pluggedIn.Value);
+                    ShowSource(apply: false, announce: false);
+                }
+                else
+                {
+                    // A mode picked here before is put back; otherwise the one Armoury Crate has on now is shown as is.
+                    ShowSource(apply: Saved(_pluggedIn.Value) != null, announce: false);
+                }
                 SystemEvents.PowerModeChanged += OnPowerModeChanged;
                 SystemEvents.PowerModeChanged += OnResume;
                 _watch.Start();
@@ -129,9 +151,10 @@ public sealed class PerformanceModeService : IDisposable
         if (!IsAvailable || !Modes.Contains(mode))
             return;
         bool plugged = _pluggedIn ?? PluggedIn();
-        _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", Key(mode));
+        Remember(mode, plugged);
         bool changed = mode != Mode;
         Mode = mode;
+        _reapplied = 0;
         Apply(setWindowsPowerMode: true);
         if (changed)
             Changed?.Invoke(false);
@@ -141,14 +164,37 @@ public sealed class PerformanceModeService : IDisposable
     void ShowSource(bool apply, bool announce)
     {
         bool plugged = _pluggedIn ?? PluggedIn();
-        var mode = Saved(plugged) ?? FromPolicy(plugged ? _armouryAc : _armouryDc) ?? PerformanceMode.Performance;
+        var mode = Saved(plugged) ?? ArmouryMode(plugged) ?? PerformanceMode.Performance;
         bool changed = mode != Mode;
         Mode = mode;
         if (apply)
             Apply(setWindowsPowerMode: true);
         if (changed)
+        {
+            if (announce)
+                Log.Info($"operating mode pill: {NameOf(mode)}");
             Changed?.Invoke(announce);
+        }
     }
+
+    // Keeps the mode for the power source in use. Where Armoury Crate has a single selected mode for both sources, it
+    // is kept for both, so plugging in or out does not bring an older pick back.
+    void Remember(PerformanceMode mode, bool plugged)
+    {
+        string key = Key(mode);
+        if (_armourySelected != null)
+        {
+            _settings.Set("performanceModeAc", key);
+            _settings.Set("performanceModeDc", key);
+        }
+        else
+            _settings.Set(plugged ? "performanceModeAc" : "performanceModeDc", key);
+    }
+
+    // The mode Armoury Crate has on now. Newer versions keep it in SelectedMode and leave the older per-source values
+    // stale, so those are read only where SelectedMode is missing.
+    PerformanceMode? ArmouryMode(bool plugged) =>
+        _armourySelected != null ? FromSelected(_armourySelected) : FromPolicy(plugged ? _armouryAc : _armouryDc);
 
     PerformanceMode? Saved(bool plugged) => Parse(_settings.GetString(plugged ? "performanceModeAc" : "performanceModeDc")) is PerformanceMode mode && Modes.Contains(mode) ? mode : null;
 
@@ -217,18 +263,33 @@ public sealed class PerformanceModeService : IDisposable
         var (ac, dc) = ReadArmoury();
         bool plugged = _pluggedIn ?? PluggedIn();
         bool outside = false;
-        if (ac != _armouryAc && FromPolicy(ac) is PerformanceMode acMode)
+        int? selected = ReadArmourySelected();
+        if (selected != null)
         {
-            _settings.Set("performanceModeAc", Key(acMode));
-            outside |= plugged;
+            // SelectedMode is what Armoury Crate's window and Fn+F5 move; the per-source values are stale there.
+            if (selected != _armourySelected && FromSelected(selected) is PerformanceMode selectedMode)
+            {
+                Log.Info($"Armoury Crate mode: {NameOf(selectedMode)} (SelectedMode {selected})");
+                Remember(selectedMode, plugged);
+                outside = true;
+            }
         }
-        if (dc != _armouryDc && FromPolicy(dc) is PerformanceMode dcMode)
+        else
         {
-            _settings.Set("performanceModeDc", Key(dcMode));
-            outside |= !plugged;
+            if (ac != _armouryAc && FromPolicy(ac) is PerformanceMode acMode)
+            {
+                _settings.Set("performanceModeAc", Key(acMode));
+                outside |= plugged;
+            }
+            if (dc != _armouryDc && FromPolicy(dc) is PerformanceMode dcMode)
+            {
+                _settings.Set("performanceModeDc", Key(dcMode));
+                outside |= !plugged;
+            }
         }
         _armouryAc = ac;
         _armouryDc = dc;
+        _armourySelected = selected;
         if (outside)
         {
             // Armoury Crate has already put it into effect.
@@ -237,11 +298,70 @@ public sealed class PerformanceModeService : IDisposable
             if (mode != Mode)
             {
                 Mode = mode;
+                Log.Info($"operating mode pill: {NameOf(mode)}");
                 Changed?.Invoke(true);
             }
         }
         if (Mode == PerformanceMode.Windows)
             Apply(setWindowsPowerMode: false);
+        else if (!outside)
+            CheckFirmware();
+    }
+
+    // The firmware's profile is read back: one Armoury Crate put back just after a pick here is undone, one changed
+    // later (Fn+F5 without Armoury Crate) is shown.
+    void CheckFirmware()
+    {
+        if (_sample || _reading || _appliedPolicy < 0 || !_readsBack)
+            return;
+        _reading = true;
+        Task.Run(() =>
+        {
+            int? policy = ReadPolicy();
+            _ui.BeginInvoke(() =>
+            {
+                _reading = false;
+                if (policy is not int current || current == _appliedPolicy || Mode == PerformanceMode.Windows)
+                    return;
+                if (DateTime.UtcNow - _appliedAt < HoldWindow)
+                {
+                    if (_reapplied >= 3)
+                        return;
+                    _reapplied++;
+                    Log.Warn($"firmware went back to policy {current}, putting {NameOf(Mode)} again");
+                    var appliedAt = _appliedAt;
+                    _appliedPolicy = -1;
+                    Apply(setWindowsPowerMode: false);
+                    _appliedAt = appliedAt;
+                }
+                else if (FromPolicy(current) is PerformanceMode mode)
+                {
+                    Log.Info($"firmware moved to {NameOf(mode)}");
+                    _appliedPolicy = current;
+                    Remember(mode, _pluggedIn ?? PluggedIn());
+                    if (mode != Mode)
+                    {
+                        Mode = mode;
+                        Changed?.Invoke(true);
+                    }
+                }
+            });
+        });
+    }
+
+    static int? ReadPolicy()
+    {
+        try
+        {
+            uint status = Atk.Get(ThermalPolicyDevice);
+            if (status == Unsupported || status == Failed || (status & PresenceBit) == 0)
+                return null;
+            return (int)(status & 0xFF);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // Puts the mode into effect: the firmware profile, and Windows' power mode with it (except in Windows mode, where
@@ -266,13 +386,20 @@ public sealed class PerformanceModeService : IDisposable
         if (policy == _appliedPolicy)
             return;
         _appliedPolicy = policy;
+        _appliedAt = DateTime.UtcNow;
         Task.Run(() =>
         {
             lock (_firmware)
             {
                 try
                 {
-                    Atk.Set(ThermalPolicyDevice, (uint)policy);
+                    uint result = Atk.Set(ThermalPolicyDevice, (uint)policy);
+                    int? now = ReadPolicy();
+                    Log.Info($"{NameOf(mode)} mode: firmware policy {policy}, answer 0x{result:X}, reads back {(now?.ToString() ?? "nothing")}");
+                    if (now == policy)
+                        _readsBack = true;
+                    if (result != 1 && now != policy)
+                        throw new InvalidOperationException($"firmware answered 0x{result:X}");
                 }
                 catch (Exception e)
                 {
@@ -298,6 +425,28 @@ public sealed class PerformanceModeService : IDisposable
         PolicySilent => PerformanceMode.Silent,
         _ => null,
     };
+
+    static PerformanceMode? FromSelected(int? selected) => selected switch
+    {
+        1 => PerformanceMode.Windows,
+        2 => PerformanceMode.Silent,
+        4 => PerformanceMode.Performance,
+        8 => PerformanceMode.Turbo,
+        _ => null,
+    };
+
+    static int? ReadArmourySelected()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(ArmouryExternalKey);
+            return key?.GetValue("SelectedMode") as int?;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     static string Key(PerformanceMode mode) => NameOf(mode).ToLowerInvariant();
 
@@ -373,7 +522,8 @@ public sealed class PerformanceModeService : IDisposable
 
         public static uint Get(uint device) => BitConverter.ToUInt32(Call(Dsts, device, 0, 16), 0);
 
-        public static void Set(uint device, uint value) => Call(Devs, device, value, 4);
+        // The firmware answers 1 when it took the value.
+        public static uint Set(uint device, uint value) => BitConverter.ToUInt32(Call(Devs, device, value, 16), 0);
 
         static byte[] Call(uint method, uint device, uint value, int outputLength)
         {
