@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using NotchIsland.Core;
 using NotchIsland.Services;
@@ -207,7 +208,8 @@ public sealed class HomeView : Grid, IPanelView
         }
     }
 
-    // Usage rows: the limit, its bar and percentage, and the date and time it resets under the bar.
+    // Usage rings side by side: each limit's arc filling clockwise from the top with its percentage in the middle, and
+    // under it the limit's name and when it renews: the time for the session, the date for the weekly limit.
     void SyncUsage()
     {
         bool shown = _usage.IsConfigured || _usage.IsSample;
@@ -226,14 +228,23 @@ public sealed class HomeView : Grid, IPanelView
             _usageRows.Children.Add(note);
             return;
         }
+        var gauges = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = _usage.Limits.Count, Margin = new Thickness(0, 2, 0, 4) };
         foreach (var limit in _usage.Limits)
         {
             double percent = limit.ResetsAt is DateTime at && at <= DateTime.Now ? 0 : limit.Percent;
-            var row = new BarRow(limit.Label);
-            row.Set(percent, $"{Math.Round(percent)}%");
-            row.SetNote(UsageView.ResetText(limit.ResetsAt, _host.Settings.GetBool("clock24h")));
-            _usageRows.Children.Add(row);
+            gauges.Children.Add(new UsageGauge(limit.Label, percent, RenewText(limit)));
         }
+        _usageRows.Children.Add(gauges);
+    }
+
+    // When a limit renews, without the word reset: the session shows its time, the weekly limit its date.
+    string RenewText(UsageLimit limit)
+    {
+        if (limit.ResetsAt is not DateTime at || at <= DateTime.Now)
+            return "";
+        if (limit.Label == "Weekly")
+            return at.ToString("d MMM", CultureInfo.InvariantCulture);
+        return at.ToString(_host.Settings.GetBool("clock24h") ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
     }
 
     void SyncNotifications()
@@ -291,6 +302,50 @@ public sealed class HomeView : Grid, IPanelView
         var swipeable = Swipe.Wrap(row, Open, () => _notifications.Dismiss(item));
         swipeable.Margin = new Thickness(0, 0, 0, 6);
         return swipeable;
+    }
+
+    // A usage ring: a faint track with the level's arc over it from the top, clockwise, the percentage in the middle.
+    sealed class UsageGauge : StackPanel
+    {
+        const double Diameter = 64, Stroke = 6;
+
+        public UsageGauge(string name, double percent, string note)
+        {
+            percent = Math.Clamp(double.IsFinite(percent) ? percent : 0, 0, 100);
+            HorizontalAlignment = HorizontalAlignment.Center;
+            double radius = (Diameter - Stroke) / 2, center = Diameter / 2;
+            var track = new Ellipse { Width = Diameter - Stroke, Height = Diameter - Stroke, StrokeThickness = Stroke, Margin = new Thickness(Stroke / 2) };
+            track.SetResourceReference(Shape.StrokeProperty, "Track");
+            var arc = new Path
+            {
+                Stroke = LevelBar.PercentBrush((int)percent),
+                StrokeThickness = Stroke,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            };
+            if (percent >= 99.9)
+                arc.Data = new EllipseGeometry(new Point(center, center), radius, radius);
+            else if (percent > 0)
+            {
+                double angle = percent / 100 * 2 * Math.PI;
+                var end = new Point(center + radius * Math.Sin(angle), center - radius * Math.Cos(angle));
+                var figure = new PathFigure { StartPoint = new Point(center, center - radius) };
+                figure.Segments.Add(new ArcSegment(end, new Size(radius, radius), 0, angle > Math.PI, SweepDirection.Clockwise, true));
+                arc.Data = new PathGeometry(new[] { figure });
+            }
+            var value = new TextBlock { Text = $"{Math.Round(percent)}%", FontSize = 13, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            value.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+            Children.Add(new Grid { Width = Diameter, Height = Diameter, Children = { track, arc, value } });
+            var label = new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+            Children.Add(label);
+            if (note.Length > 0)
+            {
+                var when = new TextBlock { Text = note, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center };
+                when.SetResourceReference(TextBlock.ForegroundProperty, "Fg3");
+                Children.Add(when);
+            }
+        }
     }
 
     // A labelled bar like notch-island's stats: name, a slim track filled to the level, the value, and an optional
