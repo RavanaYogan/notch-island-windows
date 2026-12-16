@@ -10,7 +10,9 @@ using Windows.Devices.Enumeration.Pnp;
 
 namespace NotchIsland.Services;
 
-public sealed record AudioDeviceInfo(string Name, int? Battery);
+// MinorClass is the Bluetooth audio minor class: 1 headset, 2 hands-free, 5 loudspeaker, 6 headphones, 7 portable
+// audio, 8 car audio, 10 hi-fi; -1 when Windows does not say.
+public sealed record AudioDeviceInfo(string Name, int? Battery, int MinorClass = -1);
 
 // A paired Bluetooth device as the control centre lists it. MajorClass is the Bluetooth device class (1 computer,
 // 2 phone, 4 audio, 5 mouse or keyboard), or -1 when unknown.
@@ -30,6 +32,7 @@ public sealed class BluetoothAudioService : IDisposable
     const string ConnectedKey = "System.Devices.Aep.IsConnected";
     const string ContainerKey = "System.Devices.Aep.ContainerId";
     const string MajorClassKey = "System.Devices.Aep.Bluetooth.Cod.Major";
+    const string MinorClassKey = "System.Devices.Aep.Bluetooth.Cod.Minor";
     const string BatteryKey = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
     const int AudioVideoClass = 4;
     static readonly TimeSpan Quiet = TimeSpan.FromSeconds(15);
@@ -92,7 +95,7 @@ public sealed class BluetoothAudioService : IDisposable
         try
         {
             string selector = $"System.Devices.Aep.ProtocolId:=\"{ProtocolBluetooth}\" AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True";
-            _watcher = DeviceInformation.CreateWatcher(selector, new[] { ConnectedKey, ContainerKey, MajorClassKey }, DeviceInformationKind.AssociationEndpoint);
+            _watcher = DeviceInformation.CreateWatcher(selector, new[] { ConnectedKey, ContainerKey, MajorClassKey, MinorClassKey }, DeviceInformationKind.AssociationEndpoint);
             _watcher.Added += (_, info) =>
             {
                 lock (_devices)
@@ -165,12 +168,28 @@ public sealed class BluetoothAudioService : IDisposable
                     battery = await BatteryOf(id);
                 }
             }
-            var found = new AudioDeviceInfo(name, battery);
+            var found = new AudioDeviceInfo(name, battery, await MinorOf(info));
             _ = _ui.BeginInvoke(() => Connected?.Invoke(found));
         }
         catch (Exception e)
         {
             Log.Warn($"reading a Bluetooth device failed: {e.GetType().Name} {e.Message}");
+        }
+    }
+
+    // Whether it is a headset, headphones or a loudspeaker, so the pop-up can draw the right thing.
+    static async Task<int> MinorOf(DeviceInformation info)
+    {
+        if (info.Properties.TryGetValue(MinorClassKey, out var minor) && minor != null)
+            return Convert.ToInt32(minor);
+        try
+        {
+            using var device = await BluetoothDevice.FromIdAsync(info.Id);
+            return device == null ? -1 : (int)device.ClassOfDevice.MinorClass;
+        }
+        catch
+        {
+            return -1;
         }
     }
 
