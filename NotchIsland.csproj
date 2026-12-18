@@ -12,7 +12,8 @@
     <AssemblyName>NotchIsland</AssemblyName>
     <RootNamespace>NotchIsland</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.4.7</Version>
+    <ApplicationIcon>assets\NotchIsland.ico</ApplicationIcon>
+    <Version>2.4.8</Version>
     <Product>Notch Island for Windows</Product>
     <Authors>Malan Amirtha Yogan</Authors>
     <Copyright>Copyright (c) RavanaYogan. MIT License.</Copyright>
