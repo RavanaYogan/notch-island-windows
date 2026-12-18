@@ -18,12 +18,19 @@ namespace NotchIsland.Services;
 // Win+A, which opens Windows' quick settings, opens the notch's control centre instead while QuickSettingsActive is set.
 //
 // Everything runs on a thread of its own with its own message loop, so a busy UI thread never delays a key press.
+//
+// Windows silently drops a low-level keyboard hook that is slow to answer, even once (a garbage collection pause or a
+// busy machine is enough), and never says so: Win+A then opened Windows' quick settings again and the volume keys
+// showed its flyout until the notch was restarted. So the hook is set again every few seconds, which is cheap, and the
+// hook itself does as little as possible.
 // While the notch is hidden (a fullscreen game or video) or its level pills are switched off, nothing is taken
 // over and the usual popups show.
 public sealed class SystemOsd : IDisposable
 {
     const int WH_KEYBOARD_LL = 13;
-    const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105, WM_QUIT = 0x0012;
+    const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105, WM_QUIT = 0x0012, WM_TIMER = 0x0113;
+    // How often the keyboard hook is set again, in case Windows dropped it.
+    const uint RehookMs = 15000;
     const int VK_VOLUME_MUTE = 0xAD, VK_VOLUME_DOWN = 0xAE, VK_VOLUME_UP = 0xAF;
     const int VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_A = 0x41;
     // An unassigned key, pressed while Windows is held so letting go of it does not open Start.
@@ -83,8 +90,15 @@ public sealed class SystemOsd : IDisposable
         if (_keyboardHook == IntPtr.Zero)
             Log.Warn($"taking over the volume keys failed: {Marshal.GetLastWin32Error()}");
         _showHook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, IntPtr.Zero, _showProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        // A thread timer: its ticks arrive in this loop as WM_TIMER messages with no window.
+        SetTimer(IntPtr.Zero, IntPtr.Zero, RehookMs, IntPtr.Zero);
         while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
         {
+            if (message.message == WM_TIMER && message.hwnd == IntPtr.Zero)
+            {
+                Rehook();
+                continue;
+            }
             TranslateMessage(ref message);
             DispatchMessage(ref message);
         }
@@ -92,6 +106,21 @@ public sealed class SystemOsd : IDisposable
             UnhookWindowsHookEx(_keyboardHook);
         if (_showHook != IntPtr.Zero)
             UnhookWinEvent(_showHook);
+    }
+
+    // The new hook is set before the old one goes, so no key press falls between them. The Windows keys are read
+    // afresh, in case one was let go while the old hook was no longer hearing anything.
+    void Rehook()
+    {
+        var fresh = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, GetModuleHandle(null), 0);
+        if (fresh == IntPtr.Zero)
+            return;
+        var old = _keyboardHook;
+        _keyboardHook = fresh;
+        if (old != IntPtr.Zero)
+            UnhookWindowsHookEx(old);
+        _leftWin = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0;
+        _rightWin = (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
     }
 
     IntPtr OnKey(int code, IntPtr message, IntPtr data)
@@ -152,11 +181,12 @@ public sealed class SystemOsd : IDisposable
         if (!_swallowA)
         {
             _swallowA = true;
-            MaskStart();
+            // Off the hook: sending input from inside it is slow, and a slow hook is one Windows drops.
             Task.Run(() =>
             {
                 try
                 {
+                    MaskStart();
                     QuickSettingsRequested?.Invoke();
                 }
                 catch (Exception e)
@@ -263,6 +293,12 @@ public sealed class SystemOsd : IDisposable
 
     [DllImport("user32.dll")]
     static extern IntPtr DispatchMessage(ref MSG message);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SetTimer(IntPtr window, IntPtr id, uint ms, IntPtr callback);
+
+    [DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int key);
 
     [DllImport("user32.dll")]
     static extern bool PostThreadMessage(uint threadId, int message, IntPtr wParam, IntPtr lParam);
