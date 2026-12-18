@@ -117,7 +117,7 @@ public sealed class UpdateService : IDisposable
         }
     }
 
-    // The release's zip for this PC's processor (NotchIsland-v2.4.8-win-x64.zip) and the SHA-256 GitHub lists for it.
+    // The release's zip for this PC's processor (NotchIsland-v2.4.9-win-x64.zip) and the SHA-256 GitHub lists for it.
     // Only a download from this project's own releases is accepted.
     static (string Url, string Sha256) ZipOf(JsonObject release, string tag)
     {
