@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/NotchIsland.svg" width="96" height="96" alt="Notch Island app icon: a black notch hanging from the top of a sea-blue tile, with ripples spreading out under it"></p>
+
 # Notch Island for Windows: Dynamic Island and MacBook notch for Windows 10 and 11
 
 **A free, open-source Dynamic Island and notch app for Windows 10 and Windows 11.** A free alternative to OpenPixel
