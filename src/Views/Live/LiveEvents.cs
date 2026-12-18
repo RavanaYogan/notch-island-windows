@@ -119,39 +119,10 @@ public static class LiveEvents
     public const double ModeWidth = 360;
     public const double ModeHeight = 34;
 
-    // "Update 2.3.0 available" with a button that opens the release page. Nothing is downloaded here.
-    public static FrameworkElement UpdateAvailable(string version, Action open)
-    {
-        var icon = Icons.Glyph(Icons.Download, 15, new SolidColorBrush(Green));
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        var label = new TextBlock
-        {
-            Text = $"Update {version} available",
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(9, 0, 10, 0),
-        };
-        var button = new Button
-        {
-            Content = "Get it",
-            Padding = new Thickness(14, 4, 14, 4),
-            FontSize = 12.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Open the release page",
-        };
-        button.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
-        button.Click += (_, _) => open();
-        var row = new DockPanel { LastChildFill = true, Margin = new Thickness(18, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(icon, Dock.Left);
-        DockPanel.SetDock(button, Dock.Right);
-        row.Children.Add(icon);
-        row.Children.Add(button);
-        row.Children.Add(label);
-        SlideIn(label, -10, 80);
-        return row;
-    }
+    // "Update 2.3.0 available" with one button: Update installs it in place, or Get it opens the release page where
+    // this copy cannot update itself. While it installs, the text shows how far it has got.
+    public static UpdatePill UpdateAvailable(string version, bool canInstall, Action update, Action open) =>
+        new(version, canInstall, update, open);
 
     // An operating mode switched in Armoury Crate or with Fn+F5: the mode's icon pops in its colour, its name slides
     // in, and what it does sits at the right in grey.

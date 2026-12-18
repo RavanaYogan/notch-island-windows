@@ -5,7 +5,7 @@ This is an overview. It will be expanded as the project grows.
 ## Principles
 
 - **Local only.** Notch Island runs entirely on your PC. It has no telemetry, analytics, crash reporting, accounts or
-  automatic installs. It can tell you when a newer release is out, but you download and run it yourself.
+  automatic installs. It can tell you when a newer release is out, and installs it only when you press **Update**.
 - **No secrets in the repository.** Every address, credential path and header the app can use starts out empty, and
   only you can set them.
 - **Least privilege.** It runs as your normal user and never asks to run as administrator. It changes only your own
@@ -17,8 +17,14 @@ The app makes one network request by default: the **update check**.
 
 - About once a day it reads `https://api.github.com/repos/RavanaYogan/notch-island-windows/releases/latest`, the
   public list of this project's releases. It sends no data about your PC or how you use it.
-- When a newer version is out, the notch shows a pill whose button opens that release's page on github.com in your
-  browser. Nothing is downloaded or run by the app.
+- When a newer version is out, the notch shows a pop-up with an **Update** button. Nothing is downloaded until you
+  press it. Then the app downloads that release's zip for your PC from
+  `https://github.com/RavanaYogan/notch-island-windows/releases/download/` (no other address is accepted) and checks
+  its SHA-256 against the digest GitHub lists for that file. A download that does not match is deleted and nothing is
+  installed. The new files go into the app's own folder, the old ones are kept until the new version has started,
+  and a failed swap puts them back.
+- Where the app's folder cannot be written to (or a release has no digest), the button opens the release page in your
+  browser instead.
 - Turn it off with **Check for updates** in the Appearance tab, or `"updateCheck": false` in the settings.
 - Image renders made with `--snapshot` never run this check.
 
