@@ -28,6 +28,7 @@ public sealed class AppearanceView : Grid, IPanelView
     readonly ScrollViewer _scroller;
     readonly ToggleSwitch _alertIcons;
     readonly ToggleSwitch _alertDynamic;
+    readonly ToggleSwitch _slimStrip;
 
     public AppearanceView(NotchSettings settings)
     {
@@ -36,6 +37,11 @@ public sealed class AppearanceView : Grid, IPanelView
         var shape = Group("Shape", "A floating island under the top edge, or a notch that hangs from it.", 2,
             Choice("shape", "island", "Island", ShapePreview(island: true)),
             Choice("shape", "notch", "Notch", ShapePreview(island: false)));
+
+        _slimStrip = new ToggleSwitch(_settings.GetBool("slimStrip"));
+        _slimStrip.Toggled += on => _settings.Set("slimStrip", on);
+        var slimStrip = SwitchRow("Thin strip", "Rest as a thin strip along the top edge and open when you hover over it. Pop-ups and volume still show.", _slimStrip);
+        slimStrip.Margin = new Thickness(0, 8, 0, 0);
 
         var progress = Group("Progress bar", "How the card shows how far the song has played.", 6,
             Choice("progressStyle", "wave", "Wave", ProgressPreview("wave")),
@@ -97,6 +103,7 @@ public sealed class AppearanceView : Grid, IPanelView
 
         var stack = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
         stack.Children.Add(shape);
+        stack.Children.Add(slimStrip);
         stack.Children.Add(progress);
         stack.Children.Add(lastRow);
         stack.Children.Add(animation);
@@ -130,6 +137,8 @@ public sealed class AppearanceView : Grid, IPanelView
                 _alertIcons.IsOn = _settings.GetBool("alertIcons");
             if (key == "alertDynamic")
                 _alertDynamic.IsOn = _settings.GetBool("alertDynamic");
+            if (key == "slimStrip")
+                _slimStrip.IsOn = _settings.GetBool("slimStrip");
         };
         SyncChoices();
     }

@@ -56,6 +56,8 @@ Details in [Install](#install). If Notch Island makes your desktop nicer, please
 - Shows the time in the middle of the notch.
 - Over a full-screen video it shrinks to a thin strip at the top edge while media plays; hover over the strip to
   open it. Over other full-screen apps and games it hides.
+- With **Thin strip** on in Appearance, it always rests as that thin strip, so it never covers the middle of a
+  window's title bar, and opens when you hover over it. Pop-ups, volume and brightness still show in full.
 
 **Home**
 - The notch opens here on hover: a large clock and the date, your AI agent sessions and AI usage (when set up),
@@ -132,6 +134,8 @@ Win+A opens this instead of Windows' quick settings. You can turn that off in th
 
 Each choice is shown as a picture to click and is saved at once:
 - Shape: a notch that hangs from the screen's top edge, or an island floating just under it.
+- Thin strip: an on/off switch. On, the resting notch is a thin strip along the top edge that opens when you hover
+  over it.
 - Progress bar: how the music card shows how far the song has played. Wave, Pixels, Comet, Song shape, Simple or
   Hearts.
 - Background: the cover's colours behind the music card, or the plain surface.

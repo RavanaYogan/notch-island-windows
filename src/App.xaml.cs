@@ -100,6 +100,7 @@ public partial class App : Application
                 if (now - Interlocked.Read(ref answered) > 20000)
                 {
                     Log.Warn("the UI thread stopped answering; restarting");
+                    SaveHangSnapshot();
                     Restart();
                     return;
                 }
@@ -107,6 +108,27 @@ public partial class App : Application
         })
         { IsBackground = true, Name = "watchdog" };
         thread.Start();
+    }
+
+    // Before a restart, a small "triage" snapshot of what every thread was doing (a few hundred KB) goes to
+    // %LOCALAPPDATA%\notch-island\hang.dmp, so the call that froze the notch can be found instead of guessed at. The
+    // app's own runtime writes it, through its diagnostics channel, which answers while the UI thread is stuck. It
+    // stays on this PC and replaces the previous one.
+    static void SaveHangSnapshot()
+    {
+        try
+        {
+            string file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "notch-island", "hang.dmp");
+            var write = System.Threading.Tasks.Task.Run(() =>
+                new Microsoft.Diagnostics.NETCore.Client.DiagnosticsClient(Environment.ProcessId)
+                    .WriteDump(Microsoft.Diagnostics.NETCore.Client.DumpType.Triage, file));
+            if (write.Wait(TimeSpan.FromSeconds(15)))
+                Log.Warn($"saved what each thread was doing to {file}");
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"saving the hang snapshot failed: {e.GetBaseException().Message}");
+        }
     }
 
     // The tray icon is left alone (the UI thread owns it); Windows drops it when the dead process's icon is next drawn.

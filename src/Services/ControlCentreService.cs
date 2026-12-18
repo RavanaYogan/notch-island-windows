@@ -61,9 +61,25 @@ public sealed class ControlCentreService
         Raise();
     }
 
-    void Raise() => _ui.BeginInvoke(() =>
+    // The network name comes from the network list and WLAN services, which can take many seconds to answer around a
+    // network change, a VPN or waking up - and this runs on every theme or setting broadcast too. Read on the UI
+    // thread, a slow answer froze the whole notch. Now it is read on a worker with a time limit, one read at a time;
+    // a read that is still going is shared rather than started again, and the old name stays until a new one comes.
+    static readonly TimeSpan NetworkNameLimit = TimeSpan.FromSeconds(3);
+    Task<string> _networkRead;
+
+    void Raise() => _ui.BeginInvoke(async () =>
     {
-        NetworkName = ReadNetworkName();
+        if (_networkRead == null || _networkRead.IsCompleted)
+            _networkRead = Task.Run(ReadNetworkName);
+        try
+        {
+            NetworkName = await _networkRead.WaitAsync(NetworkNameLimit);
+        }
+        catch (TimeoutException)
+        {
+            Log.Warn("reading the network name took too long");
+        }
         Changed?.Invoke();
     });
 

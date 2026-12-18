@@ -1,5 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using NotchIsland.Core;
 using NotchIsland.Interop;
 
@@ -16,12 +18,20 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
     // Changes the notch makes itself carry this context, so they can be told apart from the volume keys.
     public static readonly Guid OwnChange = new("7A1C6E54-0F37-4C4B-9A55-2E3B1D6F0C11");
 
-    readonly object _gate = new();
+    // Readers never wait. The volume, mute and the two Core Audio objects are plain fields swapped whole, so the UI
+    // thread (the visualiser reads the peak about thirty times a second) and the keyboard hook never queue behind a
+    // call into the audio service. An earlier version held one lock across those calls and inside Core Audio's own
+    // callbacks: switching the default device (earbuds connecting, waking from sleep) unregistered a callback that was
+    // itself waiting for the lock, the two waited on each other for ever, and the notch froze until the watchdog
+    // restarted it.
+    readonly object _bindGate = new();
+    // Volume changes made by the notch, kept in order; never taken by a reader or a callback.
+    readonly object _writeGate = new();
     CoreAudio.IMMDeviceEnumerator _enumerator;
-    CoreAudio.IAudioEndpointVolume _endpoint;
-    CoreAudio.IAudioMeterInformation _meter;
+    volatile CoreAudio.IAudioEndpointVolume _endpoint;
+    volatile CoreAudio.IAudioMeterInformation _meter;
     double _volume;
-    bool _muted;
+    volatile bool _muted;
 
     // Raised (on any thread) when the volume or mute changes. The bool says whether the notch made the change.
     public event Action<bool> Changed;
@@ -40,53 +50,40 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
         }
     }
 
-    public bool IsAvailable
-    {
-        get
-        {
-            lock (_gate)
-                return _endpoint != null;
-        }
-    }
+    public bool IsAvailable => _endpoint != null;
 
     // 0..1 master volume of the default output device.
     public double Volume
     {
-        get
-        {
-            lock (_gate)
-                return _volume;
-        }
+        get => Volatile.Read(ref _volume);
         set
         {
-            lock (_gate)
+            var endpoint = _endpoint;
+            if (endpoint == null)
+                return;
+            lock (_writeGate)
             {
-                if (_endpoint == null)
-                    return;
                 var context = OwnChange;
                 float level = (float)Math.Clamp(value, 0, 1);
-                _endpoint.SetMasterVolumeLevelScalar(level, ref context);
+                endpoint.SetMasterVolumeLevelScalar(level, ref context);
                 if (_muted && level > 0)
-                    _endpoint.SetMute(false, ref context);
+                    endpoint.SetMute(false, ref context);
             }
         }
     }
 
     public bool IsMuted
     {
-        get
-        {
-            lock (_gate)
-                return _muted;
-        }
+        get => _muted;
         set
         {
-            lock (_gate)
+            var endpoint = _endpoint;
+            if (endpoint == null)
+                return;
+            lock (_writeGate)
             {
-                if (_endpoint == null)
-                    return;
                 var context = OwnChange;
-                _endpoint.SetMute(value, ref context);
+                endpoint.SetMute(value, ref context);
             }
         }
     }
@@ -97,11 +94,17 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
     {
         get
         {
-            lock (_gate)
+            var meter = _meter;
+            try
             {
-                if (_meter == null || _meter.GetPeakValue(out float peak) != 0)
+                if (meter == null || meter.GetPeakValue(out float peak) != 0)
                     return -1;
                 return peak;
+            }
+            catch (Exception)
+            {
+                // The device went away between reading the field and asking it.
+                return -1;
             }
         }
     }
@@ -110,18 +113,20 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
     // like Windows, and any press lifts mute. It reports as not the notch's own change, so the volume pill shows.
     public void StepFromKey(int direction)
     {
+        var endpoint = _endpoint;
+        if (endpoint == null)
+            return;
         bool unchanged;
-        lock (_gate)
+        lock (_writeGate)
         {
-            if (_endpoint == null)
-                return;
             var context = Guid.Empty;
-            float level = (float)Math.Clamp(Math.Round((_volume + direction * 0.02) * 50) / 50, 0, 1);
-            unchanged = Math.Abs(level - _volume) < 0.001 && !_muted;
-            _endpoint.SetMasterVolumeLevelScalar(level, ref context);
-            _volume = level;
+            double volume = Volatile.Read(ref _volume);
+            float level = (float)Math.Clamp(Math.Round((volume + direction * 0.02) * 50) / 50, 0, 1);
+            unchanged = Math.Abs(level - volume) < 0.001 && !_muted;
+            endpoint.SetMasterVolumeLevelScalar(level, ref context);
+            Volatile.Write(ref _volume, level);
             if (_muted)
-                _endpoint.SetMute(false, ref context);
+                endpoint.SetMute(false, ref context);
         }
         // At the end of the range Windows reports nothing; the pill still answers the press.
         if (unchanged)
@@ -130,63 +135,64 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
 
     public void ToggleMuteFromKey()
     {
-        lock (_gate)
+        var endpoint = _endpoint;
+        if (endpoint == null)
+            return;
+        lock (_writeGate)
         {
-            if (_endpoint == null)
-                return;
             var context = Guid.Empty;
-            _endpoint.SetMute(!_muted, ref context);
+            endpoint.SetMute(!_muted, ref context);
         }
     }
 
+    // Follows the default output device. Never called from inside a Core Audio callback (see OnDefaultDeviceChanged).
+    // The old objects are dropped rather than released at once: a reader may still hold one for a moment, and the
+    // runtime lets go of them when nothing does.
     void Bind()
     {
-        lock (_gate)
+        lock (_bindGate)
         {
-            if (_endpoint != null)
+            var old = _endpoint;
+            _endpoint = null;
+            _meter = null;
+            if (old != null)
             {
                 try
                 {
-                    _endpoint.UnregisterControlChangeNotify(this);
+                    old.UnregisterControlChangeNotify(this);
                 }
                 catch
                 {
                 }
-                Marshal.ReleaseComObject(_endpoint);
-                _endpoint = null;
-            }
-            if (_meter != null)
-            {
-                Marshal.ReleaseComObject(_meter);
-                _meter = null;
             }
             if (_enumerator == null || _enumerator.GetDefaultAudioEndpoint(CoreAudio.ERender, CoreAudio.EMultimedia, out var device) != 0 || device == null)
                 return;
             var iid = CoreAudio.IidAudioEndpointVolume;
             if (device.Activate(ref iid, CoreAudio.ClsctxAll, IntPtr.Zero, out var instance) != 0)
                 return;
-            _endpoint = (CoreAudio.IAudioEndpointVolume)instance;
+            var endpoint = (CoreAudio.IAudioEndpointVolume)instance;
             var meterIid = CoreAudio.IidAudioMeterInformation;
-            if (device.Activate(ref meterIid, CoreAudio.ClsctxAll, IntPtr.Zero, out var meter) == 0)
-                _meter = meter as CoreAudio.IAudioMeterInformation;
-            _endpoint.GetMasterVolumeLevelScalar(out float level);
-            _endpoint.GetMute(out bool muted);
-            _volume = level;
+            CoreAudio.IAudioMeterInformation meter = null;
+            if (device.Activate(ref meterIid, CoreAudio.ClsctxAll, IntPtr.Zero, out var meterInstance) == 0)
+                meter = meterInstance as CoreAudio.IAudioMeterInformation;
+            endpoint.GetMasterVolumeLevelScalar(out float level);
+            endpoint.GetMute(out bool muted);
+            Volatile.Write(ref _volume, level);
             _muted = muted;
-            _endpoint.RegisterControlChangeNotify(this);
+            endpoint.RegisterControlChangeNotify(this);
+            _meter = meter;
+            _endpoint = endpoint;
         }
     }
 
+    // Core Audio's callbacks must not block, so they only record what changed.
     int CoreAudio.IAudioEndpointVolumeCallback.OnNotify(IntPtr notifyData)
     {
         try
         {
             var data = Marshal.PtrToStructure<CoreAudio.VolumeNotification>(notifyData);
-            lock (_gate)
-            {
-                _volume = data.MasterVolume;
-                _muted = data.Muted;
-            }
+            Volatile.Write(ref _volume, data.MasterVolume);
+            _muted = data.Muted;
             Changed?.Invoke(data.EventContext == OwnChange);
         }
         catch (Exception e)
@@ -196,19 +202,24 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
         return 0;
     }
 
+    // Rebinding talks to the audio service and unregisters a callback, which waits for that callback to finish: done
+    // here, inside a callback, it can wait on itself. So it is handed to a worker thread.
     void CoreAudio.IMMNotificationClient.OnDefaultDeviceChanged(int dataFlow, int role, string defaultDeviceId)
     {
         if (dataFlow != CoreAudio.ERender || role != CoreAudio.EMultimedia)
             return;
-        try
+        Task.Run(() =>
         {
-            Bind();
-            Changed?.Invoke(true);
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"switching the audio device failed: {e.Message}");
-        }
+            try
+            {
+                Bind();
+                Changed?.Invoke(true);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"switching the audio device failed: {e.Message}");
+            }
+        });
     }
 
     void CoreAudio.IMMNotificationClient.OnDeviceStateChanged(string deviceId, int newState) { }
@@ -218,7 +229,7 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
 
     public void Dispose()
     {
-        lock (_gate)
+        lock (_bindGate)
         {
             try
             {
@@ -229,6 +240,7 @@ public sealed class AudioService : CoreAudio.IAudioEndpointVolumeCallback, CoreA
             {
             }
             _endpoint = null;
+            _meter = null;
             _enumerator = null;
         }
     }
