@@ -1,20 +1,54 @@
-# Notch Island for Windows
+# Notch Island for Windows: Dynamic Island and MacBook notch for Windows 10 and 11
 
 **A free, open-source Dynamic Island and notch app for Windows 10 and Windows 11.** A free alternative to OpenPixel
 and Notch Pixel, under the MIT license, with no account, no telemetry and no paid tier.
+
+[![GitHub stars](https://img.shields.io/github/stars/RavanaYogan/notch-island-windows?style=flat)](https://github.com/RavanaYogan/notch-island-windows/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/RavanaYogan/notch-island-windows)](https://github.com/RavanaYogan/notch-island-windows/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/RavanaYogan/notch-island-windows/total)](https://github.com/RavanaYogan/notch-island-windows/releases)
+[![CI](https://github.com/RavanaYogan/notch-island-windows/actions/workflows/ci.yml/badge.svg)](https://github.com/RavanaYogan/notch-island-windows/actions/workflows/ci.yml)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%26%2011-0078d4)](#requirements)
+[![x64, ARM64, x86](https://img.shields.io/badge/x64%20%7C%20ARM64%20%7C%20x86-supported-2ea44f)](#install)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A small black notch sits at the top centre of the screen and shows the time. Move the pointer over it and it opens
 into a panel with your media, notifications, clipboard history and a control centre. Volume, brightness, charging
 and headphone changes show up as small live pills, like the iPhone's Dynamic Island and the MacBook notch.
 
-This is the Windows version of [notch-island](https://github.com/RavanaYogan/notch-island), a GNOME Shell extension.
-It is written from scratch in C# and WPF.
+This is the Windows version of [Notch Island for Linux](https://github.com/RavanaYogan/notch-island), a GNOME Shell
+extension. It is written from scratch in C# and WPF.
 
-> Version 2.4.5. Download the latest build from [Releases](https://github.com/RavanaYogan/notch-island-windows/releases).
+> **On Linux?** Get **[Notch Island for Linux](https://github.com/RavanaYogan/notch-island)** for GNOME Shell 46 to 51
+> ([website](https://ravanayogan.github.io/notch-island/)). More about this Windows app on the
+> [project page](https://ravanayogan.github.io/projects/#notch-island-windows).
 
 <p align="center">
   <img src="docs/notch-island-demo.webp" width="720" alt="Notch Island demo: the notch opens into Home, the music player, clipboard history, the control centre and the Appearance options, then shows a notification, a charging pill, an earbuds pop-up and an update notice">
 </p>
+
+Done by Malan Amirtha Yogan
+
+## Quick install
+
+1. Download the zip from the [latest release](https://github.com/RavanaYogan/notch-island-windows/releases/latest):
+   `win-x64` for most PCs, `win-arm64` for Snapdragon and other ARM laptops, `win-x86` for 32-bit Windows 10.
+2. Extract it and run `NotchIsland.exe`. No installer and no .NET install needed.
+
+Details in [Install](#install). If Notch Island makes your desktop nicer, please
+**[star the repo](https://github.com/RavanaYogan/notch-island-windows)**: it helps other Windows users find it.
+
+## Contents
+
+- [Features](#features)
+- [Looking for an alternative to OpenPixel or Notch Pixel?](#looking-for-an-alternative-to-openpixel-or-notch-pixel)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Build and run](#build-and-run)
+- [Settings and files](#settings-and-files)
+- [Privacy](#privacy)
+- [Project layout](#project-layout)
+- [License](#license)
+- [More from Ravana Yogan](#more-from-ravana-yogan)
 
 ## Features
 
@@ -145,7 +179,7 @@ Pixel; those names belong to their owners and are mentioned here only to help pe
 - Windows 10 version 2004 (build 19041) or later, or Windows 11
 - An x64, ARM64 or 32-bit (x86) PC. Any graphics card works: the notch draws in software by default (see
   [Rendering](#rendering))
-- [.NET 10 SDK](https://dotnet.microsoft.com/download) to build it
+- [.NET 10 SDK](https://dotnet.microsoft.com/download), only to build it from source (release zips are self-contained)
 
 ## Install
 
@@ -227,4 +261,18 @@ src/
 
 ## License
 
-[MIT](LICENSE) Â© RavanaYogan
+Free and open to everyone under the [MIT License](LICENSE). Use it, change it, share it; just keep the credit to
+**RavanaYogan**.
+
+Like it? **[Star Notch Island for Windows](https://github.com/RavanaYogan/notch-island-windows)** and
+[follow @RavanaYogan](https://github.com/RavanaYogan) for new releases.
+
+## More from Ravana Yogan
+
+- [Notch Island for Linux](https://github.com/RavanaYogan/notch-island) - Dynamic Island-style notch for GNOME
+- [YOGAN-Toolz](https://github.com/RavanaYogan/yogan-toolz) - free, self-hosted PDF, image, video and audio toolkit
+- [yogan-toolz-mcp](https://github.com/RavanaYogan/yogan-toolz-mcp) - 50 local file tools for any MCP client
+- [AI Email Assistant](https://github.com/RavanaYogan/email-assistant-summarizer) - CrewAI agents that triage Gmail and draft replies
+- [Kumbha](https://github.com/RavanaYogan/kumbha) - offline voice assistant for Windows
+- [Nyabagam](https://github.com/RavanaYogan/nyabagam) - local-first diary that answers questions about your past
+- Portfolio: [ravanayogan.github.io](https://ravanayogan.github.io/)
