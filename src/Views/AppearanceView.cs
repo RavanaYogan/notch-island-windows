@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using NotchIsland.Core;
 using NotchIsland.Views.Media;
@@ -29,6 +30,9 @@ public sealed class AppearanceView : Grid, IPanelView
     readonly ToggleSwitch _alertIcons;
     readonly ToggleSwitch _alertDynamic;
     readonly ToggleSwitch _slimStrip;
+    // The pop-up animation previews play on a loop while this tab is on screen.
+    readonly List<Action<bool>> _loops = new();
+    bool _looping;
 
     public AppearanceView(NotchSettings settings)
     {
@@ -147,6 +151,13 @@ public sealed class AppearanceView : Grid, IPanelView
 
     public void SetActive(bool onScreen)
     {
+        // The panel says so again on every change while it is open; only the first time starts the loops.
+        if (onScreen != _looping)
+        {
+            _looping = onScreen;
+            foreach (var loop in _loops)
+                loop(onScreen);
+        }
         if (!onScreen)
             return;
         SyncChoices();
@@ -364,57 +375,97 @@ public sealed class AppearanceView : Grid, IPanelView
         };
     }
 
-    // The resting pill with ghost copies trailing it, which show how a pop-up arrives: from above, from a smaller
-    // size, or with a bounce.
-    static FrameworkElement AnimationPreview(string animation)
+    // A pop-up arriving in the notch, on a loop: it comes in the way the option makes it (a soft settle, from above,
+    // growing from small, or with a bounce), holds a moment, fades and comes again. The motion follows the notch's
+    // own entrances.
+    const double LoopSeconds = 2.8;
+    const double ArriveAt = 0.3;
+    const double LeaveAt = 2.1;
+    const double GoneAt = 2.4;
+
+    FrameworkElement AnimationPreview(string animation)
     {
         var wallpaper = new Border
         {
             Background = new LinearGradientBrush(Color.FromRgb(0x2f, 0x4a, 0x78), Color.FromRgb(0x7a, 0x48, 0x8a), 20),
         };
-        var stack = new Grid();
-        Border PillOf(double width, double height, double offset, double opacity) => new Border
-        {
-            Width = width,
-            Height = height,
-            CornerRadius = new CornerRadius(height / 2),
-            Background = Brushes.Black,
-            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
-            BorderThickness = new Thickness(0.8),
-            Opacity = opacity,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            RenderTransform = new TranslateTransform(0, offset),
-        };
-        switch (animation)
-        {
-            case "slide":
-                stack.Children.Add(PillOf(46, 14, -11, 0.3));
-                stack.Children.Add(PillOf(46, 14, -6, 0.55));
-                break;
-            case "pop":
-                stack.Children.Add(PillOf(26, 8, 0, 0.35));
-                stack.Children.Add(PillOf(36, 11, 0, 0.6));
-                break;
-            case "bounce":
-                stack.Children.Add(PillOf(46, 14, 8, 0.3));
-                stack.Children.Add(PillOf(46, 14, -5, 0.55));
-                break;
-        }
         var art = new Border
         {
             Width = 9,
             Height = 9,
             CornerRadius = new CornerRadius(3),
             Background = new LinearGradientBrush(Color.FromRgb(0xff, 0x9f, 0x0a), Color.FromRgb(0xff, 0x37, 0x5f), 45),
-            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(3, 0, 0, 0),
         };
-        var pill = PillOf(46, 14, 0, 1);
-        pill.Child = art;
-        stack.Children.Add(pill);
-        return new Grid { Children = { wallpaper, stack } };
+        var line = new Border { Width = 22, Height = 3, CornerRadius = new CornerRadius(1.5), Background = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+        var drift = new TranslateTransform();
+        var size = new ScaleTransform(1, 1);
+        var pill = new Border
+        {
+            Width = 50,
+            Height = 16,
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.Black,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+            BorderThickness = new Thickness(0.8),
+            Padding = new Thickness(4, 0, 4, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new TransformGroup { Children = { size, drift } },
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { art, line } },
+        };
+
+        // How far above it starts, how small, and how it moves in, as in the notch's SetEntrance.
+        (double from, double scaleFrom, double seconds, IEasingFunction ease) = animation switch
+        {
+            "slide" => (-14.0, 1.0, 0.5, (IEasingFunction)new CubicEase { EasingMode = EasingMode.EaseOut }),
+            "pop" => (0.0, 0.55, 0.45, new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.6 }),
+            "bounce" => (-12.0, 0.8, 0.8, new ElasticEase { EasingMode = EasingMode.EaseOut, Oscillations = 2, Springiness = 5 }),
+            _ => (-4.0, 0.9, 0.45, new CubicEase { EasingMode = EasingMode.EaseOut }),
+        };
+        double arrived = ArriveAt + seconds;
+
+        DoubleAnimationUsingKeyFrames Track(params DoubleKeyFrame[] frames)
+        {
+            var track = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(LoopSeconds), RepeatBehavior = RepeatBehavior.Forever };
+            foreach (var frame in frames)
+                track.KeyFrames.Add(frame);
+            return track;
+        }
+        static KeyTime At(double seconds) => KeyTime.FromTimeSpan(TimeSpan.FromSeconds(seconds));
+
+        pill.Opacity = 0;
+        _loops.Add(play =>
+        {
+            if (!play)
+            {
+                drift.BeginAnimation(TranslateTransform.YProperty, null);
+                size.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                size.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                pill.BeginAnimation(OpacityProperty, null);
+                return;
+            }
+            drift.BeginAnimation(TranslateTransform.YProperty, Track(
+                new DiscreteDoubleKeyFrame(from, At(0)),
+                new DiscreteDoubleKeyFrame(from, At(ArriveAt)),
+                new EasingDoubleKeyFrame(0, At(arrived), ease)));
+            var grow = Track(
+                new DiscreteDoubleKeyFrame(scaleFrom, At(0)),
+                new DiscreteDoubleKeyFrame(scaleFrom, At(ArriveAt)),
+                new EasingDoubleKeyFrame(1, At(arrived), ease),
+                new LinearDoubleKeyFrame(1, At(LeaveAt)),
+                new LinearDoubleKeyFrame(0.92, At(GoneAt)));
+            size.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            size.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+            pill.BeginAnimation(OpacityProperty, Track(
+                new DiscreteDoubleKeyFrame(0, At(0)),
+                new DiscreteDoubleKeyFrame(0, At(ArriveAt)),
+                new LinearDoubleKeyFrame(1, At(ArriveAt + 0.15)),
+                new LinearDoubleKeyFrame(1, At(LeaveAt)),
+                new LinearDoubleKeyFrame(0, At(GoneAt))));
+        });
+        return new Grid { Children = { wallpaper, pill } };
     }
 
     // The resting pill with its time and, beside it, the unread number or the app's icon.

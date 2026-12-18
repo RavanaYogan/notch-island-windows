@@ -11,15 +11,23 @@ namespace NotchIsland.Views;
 
 // The notification centre in the open notch: newest first, each row with the sending app's icon, name and time,
 // the title and up to two lines of text. Click a row, or swipe it right, to open the app; the x or a swipe to the
-// left dismisses it.
+// left dismisses it. The list scrolls with the wheel or the touchpad and draws no scrollbar; while there is more
+// below, its bottom edge fades into the panel.
 public sealed class NotificationsView : Grid, IPanelView
 {
     const double ListHeight = 300;
+    // How much of the list's height the bottom fade covers, and how long it takes to come and go.
+    const double FadeShare = 0.22;
+    static readonly TimeSpan FadeTime = TimeSpan.FromMilliseconds(220);
 
     readonly IIslandHost _host;
     readonly NotificationService _feed;
     readonly StackPanel _list = new();
     readonly ScrollViewer _scroller;
+    // The fade is the list's opacity mask: opaque down to the fade, then the bottom stop's alpha. That stop is
+    // animated, fully opaque when the end of the list is in view (no fade) and clear while there is more below.
+    readonly GradientStop _fadeEnd = new(Colors.Black, 1);
+    bool _fadeShown;
     readonly Button _clearAll;
     readonly FrameworkElement _empty;
     readonly FrameworkElement _noAccess;
@@ -33,14 +41,26 @@ public sealed class NotificationsView : Grid, IPanelView
         var title = new TextBlock { Text = "Notifications", FontSize = 14, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
         _clearAll = new Button { Style = Style("TextButton"), Content = "Clear all", VerticalAlignment = VerticalAlignment.Center };
         _clearAll.Click += (_, _) => _feed.ClearAll();
-        // The same right inset as the list (room for its scrollbar) keeps Clear all flush with the cards.
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 10, 8) };
+        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 8) };
         DockPanel.SetDock(_clearAll, Dock.Right);
         header.Children.Add(title);
         header.Children.Add(_clearAll);
 
-        _list.Margin = new Thickness(0, 0, 10, 0);
-        _scroller = new ScrollViewer { Style = Style("ThinScrollViewer"), MaxHeight = ListHeight, Content = _list };
+        _scroller = new ScrollViewer
+        {
+            Style = Style("ThinScrollViewer"),
+            MaxHeight = ListHeight,
+            Content = _list,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            PanningMode = PanningMode.VerticalOnly,
+            OpacityMask = new LinearGradientBrush(new GradientStopCollection
+            {
+                new GradientStop(Colors.Black, 0),
+                new GradientStop(Colors.Black, 1 - FadeShare),
+                _fadeEnd,
+            }, new Point(0, 0), new Point(0, 1)),
+        };
+        _scroller.ScrollChanged += (_, _) => SyncFade();
         _empty = Message(Icons.PathIcon(Icons.Notifications, 22), "No notifications", null);
         var settingsButton = new Button { Style = Style("AccentButton"), Content = "Open settings", Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
         settingsButton.Click += (_, _) => NotificationService.OpenSettings();
@@ -72,7 +92,19 @@ public sealed class NotificationsView : Grid, IPanelView
             _feed.Retry();
             _feed.MarkAllRead();
             _scroller.ScrollToTop();
+            SyncFade();
         }
+    }
+
+    // Faded while more of the list waits below; the fade eases away as the last row comes into view.
+    void SyncFade()
+    {
+        bool show = _scroller.ScrollableHeight - _scroller.VerticalOffset > 1;
+        if (show == _fadeShown)
+            return;
+        _fadeShown = show;
+        var alpha = show ? Color.FromArgb(0, 0, 0, 0) : Colors.Black;
+        _fadeEnd.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(alpha, FadeTime) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
 
     static Style Style(string key) => (Style)Application.Current.FindResource(key);
@@ -106,6 +138,8 @@ public sealed class NotificationsView : Grid, IPanelView
             row.Margin = new Thickness(0, i == 0 ? 0 : 6, 0, 0);
             _list.Children.Add(row);
         }
+        // The scroller measures the new rows on its next layout pass; the fade follows from there.
+        Dispatcher.BeginInvoke(SyncFade, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     FrameworkElement Row(NotificationItem item)

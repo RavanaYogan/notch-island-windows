@@ -133,8 +133,6 @@ public partial class IslandWindow : Window, IIslandHost
     SystemOsd _systemOsd;
     readonly PowerService _power;
     readonly PerformanceModeService _performance;
-    ToggleButton _armour;
-    PerformanceMenu _modeMenu;
     readonly BluetoothAudioService _bluetooth;
     DateTime _audioQuietUntil = DateTime.Now.AddSeconds(2);
     bool _mediaPillWanted;
@@ -636,13 +634,12 @@ public partial class IslandWindow : Window, IIslandHost
         _agents.StateChanged += OnAgentStateChanged;
         _audio.Changed += own => Dispatcher.BeginInvoke(() => OnVolumeChanged(own));
         _brightness.Changed += level => Dispatcher.BeginInvoke(() => OnBrightnessChanged(level));
-        // A mode picked in Armoury Crate, with Fn+F5 or by the charger shows as a pill like the volume keys do.
+        // A mode picked in Armoury Crate, with Fn+F5 or by the charger pops up in the notch: its icon in its colour,
+        // its name and what it does, like Armoury Crate's own pop-up.
         _performance.Changed += announce =>
         {
             if (announce && _settings.GetBool("osd") && CanPop && _mode != Mode.Expanded)
-                ShowActivity(new ActivityInfo(PerformanceMenu.GlyphOf(_performance.Mode), $"{PerformanceModeService.NameOf(_performance.Mode)} mode", "", null, 2,
-                    IconBrush: PerformanceMenu.ColorOf(_performance.Mode),
-                    PathIcon: _performance.Mode == PerformanceMode.Windows ? Icons.WindowsPanes : null));
+                ShowEvent(LiveEvents.ModeChanged(_performance.Mode), LiveEvents.ModeWidth, LiveEvents.ModeHeight, 3);
         };
         _power.PluggedChanged += plugged =>
         {
@@ -837,8 +834,53 @@ public partial class IslandWindow : Window, IIslandHost
         _updateWait.Stop();
         var info = _pendingUpdate;
         _pendingUpdate = null;
-        ShowEvent(LiveEvents.UpdateAvailable(info.Version, () => OpenRelease(info.Url)), LiveEvents.UpdateWidth, LiveEvents.UpdateHeight, UpdateSeconds, holdOnHover: true);
+        UpdatePill pill = null;
+        pill = LiveEvents.UpdateAvailable(info.Version, info.CanInstall && Updater.CanInstallHere, () => InstallUpdate(info, pill), () => OpenRelease(info.Url));
+        ShowEvent(pill, LiveEvents.UpdateWidth, LiveEvents.UpdateHeight, UpdateSeconds, holdOnHover: true);
     }
+
+    bool _installing;
+
+    // Update pressed: the pop-up stays while the release downloads and installs, then the app hands over to the new
+    // copy and quits; it comes back as the new version a moment later. A failure offers the release page instead.
+    async void InstallUpdate(UpdateInfo info, UpdatePill pill)
+    {
+        if (_installing)
+            return;
+        _installing = true;
+        _eventTimer.Stop();
+        pill.ShowProgress(0);
+        var progress = new Progress<double>(fraction =>
+        {
+            if (fraction >= 1)
+                pill.ShowInstalling();
+            else
+                pill.ShowProgress(fraction);
+        });
+        try
+        {
+            if (await Updater.InstallAsync(info, progress))
+            {
+                pill.ShowInstalling();
+                UpdateHandedOver?.Invoke();
+                return;
+            }
+        }
+        catch
+        {
+            // Logged by the updater.
+        }
+        _installing = false;
+        pill.ShowFailed(() => OpenRelease(info.Url));
+        Restart(_eventTimer, UpdateSeconds);
+    }
+
+    // Raised when the new copy has started and is waiting for this one to quit.
+    public event Action UpdateHandedOver;
+
+    // The updated notch says so once, after it has started.
+    public void ShowUpdated(string version) =>
+        ShowAlert(new AlertInfo(Icons.Download, "Notch Island updated", $"Now on version {version}", 4));
 
     void OpenRelease(string url)
     {
@@ -885,13 +927,15 @@ public partial class IslandWindow : Window, IIslandHost
 
         if (mode == Mode.Expanded)
         {
-            // Opening on hover always starts at home; Win+A has already picked the control centre.
-            if (previous != Mode.Expanded && !_pinned && _homeView != null && _shownView != _homeView)
+            // Opening on hover starts at home, or at the music card while something plays (or from the music pill);
+            // Win+A has already picked the control centre.
+            FrameworkElement start = previous == Mode.Media || _media.Current is { IsPlaying: true } ? _mediaView : _homeView;
+            if (previous != Mode.Expanded && !_pinned && start != null && _shownView != start)
             {
                 foreach (var (tab, view) in _tabs)
-                    tab.IsChecked = view == _homeView;
+                    tab.IsChecked = view == start;
                 _pendingView = null;
-                SwapTo(_homeView);
+                SwapTo(start);
                 _panelFade.Snap(1);
                 ApplyPanelFade();
             }
@@ -903,7 +947,6 @@ public partial class IslandWindow : Window, IIslandHost
         {
             if (_previousForeground != IntPtr.Zero)
                 ReturnFocus();
-            _modeMenu?.Close();
             OpenChanged?.Invoke(false);
             if (_screen != null && _screen.IsFullscreen)
                 OnScreenChanged();
@@ -1177,7 +1220,6 @@ public partial class IslandWindow : Window, IIslandHost
     {
         foreach (var (tab, shown) in _tabs)
             tab.IsChecked = shown == view;
-        _modeMenu?.Close();
         ShowTab(view);
     }
 
@@ -1421,12 +1463,12 @@ public partial class IslandWindow : Window, IIslandHost
         CompactAppIcon.Visibility = choice == "icon" && unread > 0 && newest != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    // ---------------------------------------------------------------- Header status: operating mode
+    // ---------------------------------------------------------------- Header status
 
-    // At the open header's right end: the ASUS armour button (on ASUS laptops), which drops down the operating modes,
-    // and the battery at the far right. The time shows only on the closed notch and on Home's large clock. Right-docked
-    // children line up from the right edge in the order they are added, so the battery goes in first, then the armour,
-    // then the app switcher's title slot that BuildSwitcher docked already.
+    // At the open header's right end: the battery. The time shows only on the closed notch and on Home's large clock.
+    // Right-docked children line up from the right edge in the order they are added, so the battery goes in first,
+    // then the app switcher's title slot that BuildSwitcher docked already. The operating mode has no button here: a
+    // mode picked in Armoury Crate or with Fn+F5 pops up in the notch.
     const double TabSize = 28;
     const double TabGap = 6;
 
@@ -1434,47 +1476,7 @@ public partial class IslandWindow : Window, IIslandHost
     {
         var battery = new BatteryBadge(_power) { Margin = new Thickness(8, 0, 0, 0) };
         DockPanel.SetDock(battery, Dock.Right);
-        _armour = new ToggleButton
-        {
-            Style = (Style)FindResource("HeaderButton"),
-            Width = 26,
-            Height = 26,
-            Content = Icons.PathIcon(Icons.Armour, 14),
-            Margin = new Thickness(6, 0, 0, 0),
-            Visibility = Visibility.Collapsed,
-        };
-        DockPanel.SetDock(_armour, Dock.Right);
         Header.Children.Insert(1, battery);
-        Header.Children.Insert(2, _armour);
-
-        _modeMenu = new PerformanceMenu(_performance) { Margin = new Thickness(0, -4, 0, 0) };
-        Panel.SetZIndex(_modeMenu, 10);
-        BodyHost.Children.Add(_modeMenu);
-        _armour.Click += (_, _) =>
-        {
-            // The button only lights up while its menu is open; it is not a tab.
-            _armour.IsChecked = false;
-            _modeMenu.Toggle();
-        };
-        _modeMenu.OpenChanged += () => _armour.Tag = _modeMenu.IsOpen ? "menu-open" : null;
-        // A click anywhere else in the panel folds the menu away.
-        ExpandedLayer.PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            if (_modeMenu.IsOpen && !_modeMenu.IsMouseOver && !_armour.IsMouseOver)
-                _modeMenu.Close();
-        };
-        _performance.Changed += _ => SyncArmour();
-        SyncArmour();
-    }
-
-    // The armour wears the colour of the mode in use.
-    void SyncArmour()
-    {
-        _armour.Visibility = _performance.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
-        if (!_performance.IsAvailable)
-            return;
-        _armour.Foreground = PerformanceMenu.ColorOf(_performance.Mode);
-        _armour.ToolTip = $"Operating mode: {PerformanceModeService.NameOf(_performance.Mode)}";
     }
 
     // ---------------------------------------------------------------- App switcher
@@ -1811,7 +1813,7 @@ public partial class IslandWindow : Window, IIslandHost
                 ShowEvent(LiveEvents.DeviceConnected("Noise Buds N1 Pro", 76), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
                 break;
             case "update" when _mode != Mode.Event:
-                ShowEvent(LiveEvents.UpdateAvailable("2.3.0", () => { }), LiveEvents.UpdateWidth, LiveEvents.UpdateHeight, 30, holdOnHover: true);
+                ShowEvent(LiveEvents.UpdateAvailable("2.3.0", true, () => { }, () => { }), LiveEvents.UpdateWidth, LiveEvents.UpdateHeight, 30, holdOnHover: true);
                 break;
             case "headphones" when _mode != Mode.Event:
                 ShowEvent(LiveEvents.DeviceConnected("Sony WH-1000XM5", 54, 6), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
@@ -1819,7 +1821,10 @@ public partial class IslandWindow : Window, IIslandHost
             case "speaker" when _mode != Mode.Event:
                 ShowEvent(LiveEvents.DeviceConnected("JBL Flip 6", 15, 5), LiveEvents.DeviceWidth, LiveEvents.DeviceHeight, 30);
                 break;
-            case "charging" or "earbuds" or "headphones" or "speaker" or "update":
+            case "mode" when _mode != Mode.Event:
+                ShowEvent(LiveEvents.ModeChanged(PerformanceMode.Turbo), LiveEvents.ModeWidth, LiveEvents.ModeHeight, 30);
+                break;
+            case "charging" or "earbuds" or "headphones" or "speaker" or "update" or "mode":
                 break;
             case "alert":
                 ShowAlert(new AlertInfo(Icons.Info, "Ravana", "Are you coming tonight? Bring the tickets and the charger.", 30));
@@ -1827,6 +1832,15 @@ public partial class IslandWindow : Window, IIslandHost
             default:
                 if (target == "clipboard" && _clipboard.Items.Count == 0)
                     AddClipboardSamples();
+                if (target == "notifications")
+                    _notifications.UseSample(new[]
+                    {
+                        new NotificationItem { Id = 1, AppName = "Messages", Title = "Ravana", Body = "Are you coming tonight? Bring the tickets and the charger.", Time = DateTime.Now.AddMinutes(-2) },
+                        new NotificationItem { Id = 2, AppName = "Calendar", Title = "Stand-up in 10 minutes", Body = "Room 4 and online", Time = DateTime.Now.AddMinutes(-9) },
+                        new NotificationItem { Id = 3, AppName = "Mail", Title = "Your order has shipped", Body = "It should arrive on Friday.", Time = DateTime.Now.AddMinutes(-40) },
+                        new NotificationItem { Id = 4, AppName = "Photos", Title = "Memories from last year", Body = "12 photos from the trip", Time = DateTime.Now.AddHours(-3) },
+                        new NotificationItem { Id = 5, AppName = "Updates", Title = "Restart to finish", Body = "Windows will restart tonight.", Time = DateTime.Now.AddHours(-5) },
+                    });
                 if (target == "players")
                     _media.UseSample(new[]
                     {
@@ -1835,7 +1849,7 @@ public partial class IslandWindow : Window, IIslandHost
                         new MediaTrack { SessionId = "browser#2", AppName = "Brave", Title = "How rockets land", Artist = "Science Channel", Duration = TimeSpan.FromMinutes(12) },
                     });
                 SetMode(Mode.Expanded);
-                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" or "modes" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "power" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
+                var tab = _tabs.FirstOrDefault(t => t.View == (target switch { "notifications" => (FrameworkElement)_notificationsView, "home" => _homeView, "clipboard" => _clipboardView, "web" => _webView, "appearance" => _appearanceView, "usage" => _usageView ?? (FrameworkElement)_mediaView, "control" or "power" or "arrange" or "wifi" or "bluetooth" or "output" or "project" or "accessibility" => _controlView, _ => _mediaView }));
                 foreach (var (other, _) in _tabs)
                     other.IsChecked = other == tab.Tab;
                 _pendingView = null;
@@ -1844,8 +1858,6 @@ public partial class IslandWindow : Window, IIslandHost
                 ApplyPanelFade();
                 if (target == "arrange")
                     _controlView.Arrange();
-                if (target == "modes")
-                    _modeMenu.Open();
                 if (target == "power")
                     _controlView.OpenPowerMenu();
                 if (Enum.TryParse<QuickListCard.ListKind>(target, ignoreCase: true, out var list) && list != QuickListCard.ListKind.None)

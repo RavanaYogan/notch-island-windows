@@ -63,7 +63,8 @@ Details in [Install](#install). If Notch Island makes your desktop nicer, please
 
 **Home**
 - The notch opens here on hover: a large clock and the date, your AI agent sessions and AI usage (when set up),
-  CPU and memory bars with the network speed, and your two latest notifications.
+  CPU and memory bars with the network speed, and your two latest notifications. While music or a video plays, it
+  opens on the music card instead.
 
 **Header**
 - The tabs on the left; the operating-mode button (ASUS laptops) and the battery on the right. The time shows on
@@ -71,13 +72,13 @@ Details in [Install](#install). If Notch Island makes your desktop nicer, please
   charging, red at 20% and under.
 
 **Operating modes** (ASUS laptops)
-- The armour button in the header drops down Windows, Silent, Performance and Turbo, each with its icon, like
-  Armoury Crate and Fn+F5. The button wears the colour of the mode in use.
-- Silent, Performance and Turbo set the laptop's fan and power profile and move Windows' power mode with it. Windows
-  mode leaves Windows' power mode alone and the profile follows it.
-- A mode is kept for the charger and one for the battery; plugging in or out switches between them. A mode picked in
-  Armoury Crate shows up here, with a short pill.
-- Works without admin rights, through the ASUS ACPI driver. On other PCs the button does not appear.
+- When you switch between Windows, Silent, Performance and Turbo in Armoury Crate or with Fn+F5, the notch pops up
+  at once with the mode's icon in its colour, its name and what it does (for example "Turbo mode · Full power,
+  loudest fans").
+- A mode is kept for the charger and one for the battery; plugging in or out switches between them, and the
+  pop-up shows the new one.
+- Works without admin rights, through the ASUS ACPI driver and Armoury Crate's saved modes. On other PCs nothing
+  shows.
 
 **AI agent sessions** (optional, off by default)
 - Each running session gets a dot: blue and pulsing while it works, orange when it needs you, green when idle.
@@ -101,6 +102,8 @@ Details in [Install](#install). If Notch Island makes your desktop nicer, please
 - A new notification pops the notch open for five seconds, showing the app icon, title and text.
 - Swipe a notification right to open it, or left to dismiss it (mouse, touch or a two-finger touchpad swipe).
 - Dismiss one, or clear all.
+- The list scrolls with the wheel, the touchpad or touch and draws no scrollbar; while more wait below, its bottom
+  edge fades into the panel.
 
 **Clipboard**
 - Keeps your last 40 copied items (text, links, images, files and snippets of code or commands) in memory, so you
@@ -142,15 +145,19 @@ Each choice is shown as a picture to click and is saved at once:
   Hearts.
 - Background: the cover's colours behind the music card, or the plain surface.
 - Visualizer: pixels or bars beside the artwork on the media pill.
-- Pop-up animation: how a notification arrives in the notch. Smooth, Slide, Pop or Bounce.
+- Pop-up animation: how a notification arrives in the notch. Smooth, Slide, Pop or Bounce; each option plays its
+  animation as a preview.
 - Closed notch: what the resting notch shows for unread notifications. The number, the newest app's icon, or nothing.
 - App icons: an on/off switch for the app's icon on pop-ups and in the notification lists.
 - Dynamic pop-ups: an on/off switch that lets a pop-up grow to fit the whole message, over up to four lines, instead
   of one short line.
 - Start with Windows: an on/off switch that opens the notch when you sign in. The tray menu has the same option.
 - Check for updates: on by default. About once a day the app asks GitHub for the latest release. When it is newer,
-  the notch shows a short "Update 2.3.0 available" pill with a **Get it** button that opens the release page. The
-  pill stays while the pointer is on it. Nothing is downloaded or installed for you: get the zip from the page.
+  the notch shows "Update 2.3.0 available" with an **Update** button. Press it and the notch downloads the zip for
+  your PC, checks it against the SHA-256 that GitHub lists for that file, installs it over the old folder and
+  restarts as the new version, all in a few seconds and without opening the browser. Your settings are kept. If the
+  app's folder cannot be written to, or the update fails, the button is **Get it** and opens the release page
+  instead. The pop-up stays while the pointer is on it.
 
 **App switcher** (beside the control centre's icon)
 - Scroll over it to step through your open apps, front to back. Each one comes to the front as it comes up, with
@@ -194,8 +201,8 @@ Pixel; those names belong to their owners and are mentioned here only to help pe
 2. Extract it anywhere, for example `%LOCALAPPDATA%\Programs\NotchIsland`.
 3. Run `NotchIsland.exe`. No .NET install is needed.
 
-To update, download the newer zip and extract it over the old folder while the app is closed. Your settings stay
-in `%APPDATA%\notch-island`. The notch tells you when a newer release is out (see **Check for updates**).
+To update, press **Update** when the notch says a newer release is out (see **Check for updates**). Or download the
+newer zip and extract it over the old folder while the app is closed. Your settings stay in `%APPDATA%\notch-island`.
 
 ## Build and run
 
@@ -223,7 +230,7 @@ To check the layout without using the live notch, render a single state to a PNG
 NotchIsland.exe --snapshot <target> out.png [--light] [--wait <ms>]
 ```
 
-`<target>` is one of: `compact`, `pill`, `alert`, `update`, `home`, `modes`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `power`, `arrange`, `island`, `wifi`,
+`<target>` is one of: `compact`, `pill`, `alert`, `update`, `mode`, `home`, `media`, `players`, `notifications`, `clipboard`, `web`, `usage`, `appearance`, `control`, `power`, `arrange`, `island`, `wifi`,
 `bluetooth`, `output`, `project` or `accessibility`.
 
 ## Settings and files
@@ -249,7 +256,8 @@ Everything else (clipboard history, notifications, media details) is kept in mem
 
 Notch Island works entirely on your PC. It has no telemetry and no accounts. It makes two kinds of network
 request. Once a day it reads the public list of its own releases from GitHub to see whether an update is out;
-turn **Check for updates** off in the Appearance tab to stop it. The AI usage tab is off by default and only
+turn **Check for updates** off in the Appearance tab to stop it. A release is downloaded only when you press
+**Update**, and only from this project's own GitHub releases. The AI usage tab is off by default and only
 connects to an HTTPS address you enter yourself. See [SECURITY.md](SECURITY.md).
 
 ## Project layout

@@ -58,6 +58,14 @@ public sealed class NotificationService : IDisposable
     public event Action Changed;
     public event Action<NotificationItem> Arrived;
 
+    // Snapshot renders show a filled list without reading the user's notifications.
+    public void UseSample(IReadOnlyList<NotificationItem> items)
+    {
+        Access = NotificationAccess.Allowed;
+        Items = items;
+        Changed?.Invoke();
+    }
+
     public async void Start()
     {
         try
