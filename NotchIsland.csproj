@@ -12,7 +12,7 @@
     <AssemblyName>NotchIsland</AssemblyName>
     <RootNamespace>NotchIsland</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.4.6</Version>
+    <Version>2.4.7</Version>
     <Product>Notch Island for Windows</Product>
     <Authors>Malan Amirtha Yogan</Authors>
     <Copyright>Copyright (c) RavanaYogan. MIT License.</Copyright>
@@ -32,5 +32,6 @@
 
   <ItemGroup>
     <PackageReference Include="System.Management" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.750501" />
   </ItemGroup>
 </Project>

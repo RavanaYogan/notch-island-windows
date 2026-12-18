@@ -81,6 +81,9 @@ public sealed class NotchSettings
         // Win+A opens the notch's control centre in place of Windows' quick settings.
         ["quickSettings"] = true,
         ["slimOverMaximized"] = false,
+        // Appearance: the resting notch is a thin strip along the top edge that opens when the pointer comes over it,
+        // so it never sits over the middle of a window's title bar. Pop-ups, volume and live activities still show.
+        ["slimStrip"] = false,
         ["startWithWindows"] = false,
         // Once a day, ask GitHub whether a newer release is out, and show a short pill when it is.
         ["updateCheck"] = true,
