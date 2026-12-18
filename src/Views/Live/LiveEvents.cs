@@ -7,6 +7,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using NotchIsland.Core;
+using NotchIsland.Services;
 
 namespace NotchIsland.Views.Live;
 
@@ -115,38 +116,62 @@ public static class LiveEvents
     public const double DeviceHeight = 80;
     public const double UpdateWidth = 330;
     public const double UpdateHeight = 42;
+    public const double ModeWidth = 360;
+    public const double ModeHeight = 34;
 
-    // "Update 2.3.0 available" with a button that opens the release page. Nothing is downloaded here.
-    public static FrameworkElement UpdateAvailable(string version, Action open)
+    // "Update 2.3.0 available" with one button: Update installs it in place, or Get it opens the release page where
+    // this copy cannot update itself. While it installs, the text shows how far it has got.
+    public static UpdatePill UpdateAvailable(string version, bool canInstall, Action update, Action open) =>
+        new(version, canInstall, update, open);
+
+    // An operating mode switched in Armoury Crate or with Fn+F5: the mode's icon pops in its colour, its name slides
+    // in, and what it does sits at the right in grey.
+    public static FrameworkElement ModeChanged(PerformanceMode mode)
     {
-        var icon = Icons.Glyph(Icons.Download, 15, new SolidColorBrush(Green));
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        var label = new TextBlock
+        var brush = OperatingModeLook.ColorOf(mode);
+        var icon = OperatingModeLook.IconOf(mode, 15, brush);
+        var badge = new Border
         {
-            Text = $"Update {version} available",
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromArgb(46, ((SolidColorBrush)brush).Color.R, ((SolidColorBrush)brush).Color.G, ((SolidColorBrush)brush).Color.B)),
+            Child = icon,
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new ScaleTransform(0, 0),
+        };
+        var name = new TextBlock
+        {
+            Text = $"{PerformanceModeService.NameOf(mode)} mode",
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(9, 0, 10, 0),
         };
-        var button = new Button
+        var about = new TextBlock
         {
-            Content = "Get it",
-            Padding = new Thickness(14, 4, 14, 4),
-            FontSize = 12.5,
+            Text = OperatingModeLook.Description(mode),
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Open the release page",
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = new SolidColorBrush(Color.FromArgb(160, 255, 255, 255)),
         };
-        button.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
-        button.Click += (_, _) => open();
-        var row = new DockPanel { LastChildFill = true, Margin = new Thickness(18, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(icon, Dock.Left);
-        DockPanel.SetDock(button, Dock.Right);
-        row.Children.Add(icon);
-        row.Children.Add(button);
-        row.Children.Add(label);
-        SlideIn(label, -10, 80);
+        var row = new DockPanel { LastChildFill = false, Margin = new Thickness(14, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(about, Dock.Right);
+        row.Children.Add(badge);
+        row.Children.Add(name);
+        row.Children.Add(about);
+
+        var pop = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(90),
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.6 },
+        };
+        ((ScaleTransform)badge.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        ((ScaleTransform)badge.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+        SlideIn(name, -10, 120);
+        SlideIn(about, 10, 200);
         return row;
     }
 

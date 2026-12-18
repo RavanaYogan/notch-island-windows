@@ -139,6 +139,20 @@ public static class QuickActions
 
     public static bool IsRunning(string process) => Process.GetProcessesByName(process).Length > 0;
 
+    // Every state the control centre's tiles show, read in one go off the UI thread: the process list is walked once
+    // for all three tools that run as their own program (each walk can take tens of milliseconds).
+    public static QuickState ReadState()
+    {
+        var running = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+                running.Add(process.ProcessName);
+        }
+        return new QuickState(NightLightOn, running.Contains("Magnify"), running.Contains("Narrator"), StickyKeysOn,
+            running.Contains("LiveCaptions"), EnergySaverOn, NearbySharingOn);
+    }
+
     public static bool LiveCaptionsOn => IsRunning("LiveCaptions");
     public static bool MagnifierOn => IsRunning("Magnify");
     public static bool NarratorOn => IsRunning("Narrator");
@@ -288,4 +302,9 @@ public static class QuickActions
             return false;
         }
     });
+}
+
+public sealed record QuickState(bool? NightLight, bool Magnifier, bool Narrator, bool StickyKeys, bool LiveCaptions, bool EnergySaver, bool NearbySharing)
+{
+    public static readonly QuickState Unknown = new(null, false, false, false, false, false, false);
 }

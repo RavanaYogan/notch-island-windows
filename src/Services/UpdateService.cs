@@ -8,11 +8,17 @@ using NotchIsland.Core;
 
 namespace NotchIsland.Services;
 
-public sealed record UpdateInfo(string Version, string Url);
+// A newer release: its version, its release page, and the zip for this PC with the SHA-256 GitHub lists for it (null
+// when the release has no such zip or no checksum; then the page is offered instead of an in-place update).
+public sealed record UpdateInfo(string Version, string Url, string ZipUrl = null, string Sha256 = null)
+{
+    public bool CanInstall => ZipUrl != null && Sha256 != null;
+}
 
 // About once a day, asks GitHub for the newest release of Notch Island and says when it is newer than this copy.
 // It only reads the public release list; nothing about the PC or its use is sent. Off with "updateCheck" in the
-// settings. Nothing is downloaded or installed: the notch offers the release page and the user takes it from there.
+// settings. Nothing is downloaded here: the notch offers the update, and Updater installs it only when the user
+// presses Update.
 public sealed class UpdateService : IDisposable
 {
     const string LatestUrl = "https://api.github.com/repos/RavanaYogan/notch-island-windows/releases/latest";
@@ -96,7 +102,8 @@ public sealed class UpdateService : IDisposable
             string url = release?["html_url"]?.GetValue<string>() ?? "";
             if (!url.StartsWith(ReleasesPage, StringComparison.Ordinal))
                 url = ReleasesPage + "latest";
-            Available?.Invoke(new UpdateInfo(text, url));
+            var (zipUrl, sha256) = ZipOf(release, tag);
+            Available?.Invoke(new UpdateInfo(text, url, zipUrl, sha256));
             return true;
         }
         catch (Exception e)
@@ -109,6 +116,35 @@ public sealed class UpdateService : IDisposable
             _busy = false;
         }
     }
+
+    // The release's zip for this PC's processor (NotchIsland-v2.4.9-win-x64.zip) and the SHA-256 GitHub lists for it.
+    // Only a download from this project's own releases is accepted.
+    static (string Url, string Sha256) ZipOf(JsonObject release, string tag)
+    {
+        string rid = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture switch
+        {
+            System.Runtime.InteropServices.Architecture.Arm64 => "win-arm64",
+            System.Runtime.InteropServices.Architecture.X86 => "win-x86",
+            _ => "win-x64",
+        };
+        string name = $"NotchIsland-{tag}-{rid}.zip";
+        if (release?["assets"] is not JsonArray assets)
+            return (null, null);
+        foreach (var asset in assets)
+        {
+            if (asset?["name"]?.GetValue<string>() != name)
+                continue;
+            string url = asset["browser_download_url"]?.GetValue<string>() ?? "";
+            string digest = asset["digest"]?.GetValue<string>() ?? "";
+            if (!url.StartsWith(DownloadPrefix, StringComparison.Ordinal) || !digest.StartsWith("sha256:", StringComparison.Ordinal))
+                return (null, null);
+            string sha = digest["sha256:".Length..];
+            return sha.Length == 64 ? (url, sha) : (null, null);
+        }
+        return (null, null);
+    }
+
+    const string DownloadPrefix = "https://github.com/RavanaYogan/notch-island-windows/releases/download/";
 
     // 2.2 and 2.2.0 are the same release; the fourth part is never used.
     static Version Trim(Version v) => v == null ? new Version(0, 0, 0) : new Version(v.Major, v.Minor, Math.Max(0, v.Build));

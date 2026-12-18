@@ -38,7 +38,12 @@ public sealed class ControlCentreView : Grid, IPanelView
     readonly Grid _pageHost = new() { ClipToBounds = true };
     readonly StackPanel _dots = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     int _page;
-    DateTime _lastWheel;
+    // The wheel and the touchpad page through the tiles: small touchpad steps add up to a notch's worth, and pages
+    // turn no faster than their animation, so a fast flick moves on cleanly instead of stacking animations.
+    DateTime _lastWheel, _lastFlip;
+    double _wheelSum;
+    const double WheelNotch = 120;
+    const double FlipMs = 300;
 
     // Arranging the tiles: all of them in one grid, dragged into place.
     readonly DockPanel _tileArea;
@@ -53,8 +58,11 @@ public sealed class ControlCentreView : Grid, IPanelView
     readonly Button _powerButton;
     readonly PowerMenu _powerMenu;
     Border _bottomCard;
-    // States read from other programs and settings (captions, night light, the hotspot) are read again while open.
+    // States read from other programs and settings (captions, night light, the hotspot) are read again while open,
+    // off the UI thread, so scrolling and animations never wait on them.
     readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
+    QuickState _quick = QuickState.Unknown;
+    bool _readingQuick, _readQuickAgain;
     bool _active;
     bool? _hotspotOn;
     bool _hotspotBusy;
@@ -182,10 +190,18 @@ public sealed class ControlCentreView : Grid, IPanelView
             if (levels.IsMouseOver)
                 return;
             e.Handled = true;
-            if ((DateTime.UtcNow - _lastWheel).TotalMilliseconds < 280)
+            var now = DateTime.UtcNow;
+            // A pause starts a new gesture; a change of direction starts the sum again.
+            if ((now - _lastWheel).TotalMilliseconds > 250 || Math.Sign(e.Delta) != Math.Sign(_wheelSum))
+                _wheelSum = 0;
+            _lastWheel = now;
+            _wheelSum += e.Delta;
+            if (Math.Abs(_wheelSum) < WheelNotch || (now - _lastFlip).TotalMilliseconds < FlipMs)
                 return;
-            _lastWheel = DateTime.UtcNow;
-            ShowPage(_page + (e.Delta < 0 ? 1 : -1));
+            _lastFlip = now;
+            int step = _wheelSum < 0 ? 1 : -1;
+            _wheelSum = 0;
+            ShowPage(_page + step);
         };
         var outputs = new Button
         {
@@ -544,6 +560,11 @@ public sealed class ControlCentreView : Grid, IPanelView
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 };
         var duration = TimeSpan.FromMilliseconds(300);
+        // While they move, both pages are drawn once into a bitmap and only that moves and fades, instead of every tile
+        // being drawn again on each frame; the live tiles come back when the page settles.
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        from.CacheMode = new BitmapCache(scale) { SnapsToDevicePixels = true };
+        to.CacheMode = new BitmapCache(scale) { SnapsToDevicePixels = true };
 
         // The old page slides away and fades; the new one comes from the other side with a little settle.
         var out1 = new DoubleAnimation(0, -24 * direction, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
@@ -551,13 +572,22 @@ public sealed class ControlCentreView : Grid, IPanelView
         fade.Completed += (_, _) =>
         {
             if (_pages[_page] != from)
+            {
                 from.Visibility = Visibility.Collapsed;
+                from.CacheMode = null;
+            }
         };
         ((TranslateTransform)from.RenderTransform).BeginAnimation(TranslateTransform.YProperty, out1);
         from.BeginAnimation(OpacityProperty, fade);
 
         to.Visibility = Visibility.Visible;
-        ((TranslateTransform)to.RenderTransform).BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(36 * direction, 0, duration) { EasingFunction = spring });
+        var settle = new DoubleAnimation(36 * direction, 0, duration) { EasingFunction = spring };
+        settle.Completed += (_, _) =>
+        {
+            if (_pages[_page] == to)
+                to.CacheMode = null;
+        };
+        ((TranslateTransform)to.RenderTransform).BeginAnimation(TranslateTransform.YProperty, settle);
         to.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
     }
 
@@ -574,21 +604,54 @@ public sealed class ControlCentreView : Grid, IPanelView
 
     // ---------------------------------------------------------------- State
 
+    // Shows what is known now, and asks for a fresh read of the states that come from other programs.
     void SyncSwitches()
+    {
+        ApplySwitches();
+        ReadQuickState();
+    }
+
+    void ReadQuickState()
+    {
+        if (_readingQuick)
+        {
+            _readQuickAgain = true;
+            return;
+        }
+        _readingQuick = true;
+        System.Threading.Tasks.Task.Run(QuickActions.ReadState).ContinueWith(read => Dispatcher.BeginInvoke(() =>
+        {
+            _readingQuick = false;
+            if (read.IsCompletedSuccessfully)
+            {
+                _quick = read.Result;
+                ApplySwitches();
+            }
+            else
+                Log.Warn($"reading the control centre's states failed: {read.Exception?.GetBaseException().Message}");
+            if (_readQuickAgain)
+            {
+                _readQuickAgain = false;
+                ReadQuickState();
+            }
+        }));
+    }
+
+    void ApplySwitches()
     {
         _wifi.Set(_controls.WifiOn, !_controls.HasWifi ? "Unavailable" : _controls.WifiOn ? (_controls.NetworkName is { Length: > 0 } name ? name : "Not connected") : "Off", _controls.HasWifi);
         string device = _bluetoothDevices.Paired.FirstOrDefault(d => d.Connected)?.Name;
         _bluetooth.Set(_controls.BluetoothOn, !_controls.HasBluetooth ? "Unavailable" : _controls.BluetoothOn ? device ?? "Not connected" : "Off", _controls.HasBluetooth);
-        bool? night = QuickActions.NightLightOn;
+        bool? night = _quick.NightLight;
         _nightLight.Set(night == true, night == true ? "On" : "Off", true);
         _studio.Set(false, "Camera", true);
-        int helpers = (QuickActions.MagnifierOn ? 1 : 0) + (QuickActions.NarratorOn ? 1 : 0) + (QuickActions.StickyKeysOn ? 1 : 0);
+        int helpers = (_quick.Magnifier ? 1 : 0) + (_quick.Narrator ? 1 : 0) + (_quick.StickyKeys ? 1 : 0);
         _accessibility.Set(helpers > 0, helpers > 0 ? $"{helpers} on" : "Off", true);
-        bool saver = QuickActions.EnergySaverOn;
+        bool saver = _quick.EnergySaver;
         _energySaver.Set(saver, saver ? "On" : "Off", true);
-        bool captions = QuickActions.LiveCaptionsOn;
+        bool captions = _quick.LiveCaptions;
         _captions.Set(captions, captions ? "On" : "Off", true);
-        bool sharing = QuickActions.NearbySharingOn;
+        bool sharing = _quick.NearbySharing;
         _sharing.Set(sharing, sharing ? "My devices" : "Off", true);
         _cast.Set(false, "Screens nearby", true);
         _project.Set(false, "Second screen", true);

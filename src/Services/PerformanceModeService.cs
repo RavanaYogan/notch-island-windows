@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Threading;
@@ -18,7 +20,8 @@ namespace NotchIsland.Services;
 // and so does this. Windows mode leaves Windows' power mode alone and the profile follows it instead.
 //
 // Like Armoury Crate, a mode is kept for each power source: unplugging switches to the battery's mode. A mode picked
-// in Armoury Crate or with Fn+F5 is noticed through Armoury Crate's own saved modes and shown here too.
+// in Armoury Crate or with Fn+F5 is noticed through Armoury Crate's own saved modes, the moment Armoury Crate writes
+// them (Windows signals the change), and the notch shows it.
 //
 // Shown only where the machine has these modes: an ASUS PC (by its BIOS) whose ACPI driver reports the thermal policy
 // as present. Anything else (another make, no ATKACPI device, a model without the policy or one that answers
@@ -48,6 +51,8 @@ public sealed class PerformanceModeService : IDisposable
     readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(3) };
     readonly DispatcherTimer _afterPlug = new() { Interval = TimeSpan.FromSeconds(2.5) };
     readonly object _firmware = new();
+    // Set on Dispose: ends the thread that waits for Armoury Crate's saved modes to change.
+    readonly ManualResetEvent _stop = new(false);
     bool _sample;
     bool? _pluggedIn;
     int? _armouryAc, _armouryDc, _armourySelected;
@@ -80,8 +85,8 @@ public sealed class PerformanceModeService : IDisposable
     // The modes this machine has, in menu order.
     public IReadOnlyList<PerformanceMode> Modes { get; private set; } = Array.Empty<PerformanceMode>();
 
-    // Raised on the UI thread when the mode changes. True when it came from outside (Armoury Crate, Fn+F5, the
-    // charger), false when it was picked here.
+    // Raised on the UI thread when the mode changes. True when it should be shown (Armoury Crate, Fn+F5, the
+    // charger), false for the first reading at start.
     public event Action<bool> Changed;
 
     public static string NameOf(PerformanceMode mode) => mode switch
@@ -139,25 +144,64 @@ public sealed class PerformanceModeService : IDisposable
                 SystemEvents.PowerModeChanged += OnPowerModeChanged;
                 SystemEvents.PowerModeChanged += OnResume;
                 _watch.Start();
-                // Now available: the header shows its armour button.
+                WatchArmouryKeys();
                 Changed?.Invoke(false);
             });
         });
     }
 
-    // Picked in the header's armour menu: kept for the power source in use and put into effect at once.
-    public void Set(PerformanceMode mode)
+    // Armoury Crate writes the mode picked in its window or with Fn+F5 to its registry keys. Windows signals each
+    // change, so it shows at once instead of at the next three-second check; the timer stays for anything else (the
+    // firmware changed without Armoury Crate, Windows' power mode in Windows mode).
+    void WatchArmouryKeys()
     {
-        if (!IsAvailable || !Modes.Contains(mode))
-            return;
-        bool plugged = _pluggedIn ?? PluggedIn();
-        Remember(mode, plugged);
-        bool changed = mode != Mode;
-        Mode = mode;
-        _reapplied = 0;
-        Apply(setWindowsPowerMode: true);
-        if (changed)
-            Changed?.Invoke(false);
+        var thread = new Thread(() =>
+        {
+            var keys = new List<RegistryKey>();
+            try
+            {
+                foreach (string name in new[] { ArmouryExternalKey, ArmouryKey })
+                {
+                    if (Registry.LocalMachine.OpenSubKey(name, RegistryKeyPermissionCheck.ReadSubTree, RegistryRights.ReadKey) is RegistryKey key)
+                        keys.Add(key);
+                }
+                if (keys.Count == 0)
+                    return;
+                var changed = keys.Select(_ => new AutoResetEvent(false)).ToArray();
+                var waitOn = changed.Cast<WaitHandle>().Append(_stop).ToArray();
+                for (int i = 0; i < keys.Count; i++)
+                    Arm(keys[i], changed[i]);
+                while (true)
+                {
+                    int hit = WaitHandle.WaitAny(waitOn);
+                    if (hit >= keys.Count)
+                        return;
+                    // Armoury Crate writes several values one after another; read them once it is done.
+                    if (_stop.WaitOne(150))
+                        return;
+                    Arm(keys[hit], changed[hit]);
+                    _ui.BeginInvoke(Watch);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"watching Armoury Crate's modes failed: {e.Message}");
+            }
+            finally
+            {
+                foreach (var key in keys)
+                    key.Dispose();
+            }
+        })
+        { IsBackground = true, Name = "operating-mode-watch" };
+        thread.Start();
+    }
+
+    static void Arm(RegistryKey key, AutoResetEvent changed)
+    {
+        int error = RegNotifyChangeKeyValue(key.Handle, false, RegNotifyChangeLastSet, changed.SafeWaitHandle, true);
+        if (error != 0)
+            throw new InvalidOperationException($"RegNotifyChangeKeyValue answered {error}");
     }
 
     // The mode for the power source in use: the one picked here, else Armoury Crate's.
@@ -501,11 +545,17 @@ public sealed class PerformanceModeService : IDisposable
 
     public void Dispose()
     {
+        _stop.Set();
         _watch.Stop();
         _afterPlug.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.PowerModeChanged -= OnResume;
     }
+
+    const int RegNotifyChangeLastSet = 0x4;
+
+    [DllImport("advapi32.dll")]
+    static extern int RegNotifyChangeKeyValue(Microsoft.Win32.SafeHandles.SafeRegistryHandle key, bool watchSubtree, int filter, Microsoft.Win32.SafeHandles.SafeWaitHandle changed, bool asynchronous);
 
     [DllImport("powrprof.dll")]
     static extern uint PowerGetEffectiveOverlayScheme(out Guid overlay);

@@ -8,6 +8,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using NotchIsland.Core;
 using NotchIsland.Island;
+using NotchIsland.Services;
 using Forms = System.Windows.Forms;
 
 namespace NotchIsland;
@@ -27,6 +28,13 @@ public partial class App : Application
         if (e.Args.Length >= 3 && e.Args[0] == "--snapshot")
         {
             RunSnapshot(e.Args);
+            return;
+        }
+        // The new copy of an update, started from the download folder: swap the files in, start the notch, leave.
+        if (e.Args.Length >= 1 && e.Args[0] == Updater.ApplyArg)
+        {
+            Updater.Apply(e.Args);
+            Shutdown();
             return;
         }
         _singleInstance = new Mutex(true, InstanceName, out bool isFirst);
@@ -57,6 +65,12 @@ public partial class App : Application
         _island = new IslandWindow(_settings);
         _island.Show();
         _island.StartServices();
+        _island.UpdateHandedOver += Quit;
+        if (Array.IndexOf(e.Args, Updater.UpdatedArg) >= 0)
+        {
+            Updater.CleanUp(e.Args);
+            _island.ShowUpdated(UpdateService.Current.ToString());
+        }
         CreateTray();
         StartWatchdog();
     }
