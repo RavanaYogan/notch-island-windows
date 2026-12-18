@@ -747,6 +747,9 @@ public partial class IslandWindow : Window, IIslandHost
             return Mode.Event;
         if (_hasAlert)
             return Mode.Alert;
+        // Chosen in Appearance: rest as the thin strip, the music pill included; hovering opens the panel as usual.
+        if (_settings.GetBool("slimStrip"))
+            return Mode.Slim;
         if (_mediaPillWanted && _media.Current != null || _mediaGrace.IsEnabled)
             return Mode.Media;
         bool slim = _settings.GetBool("slimOverMaximized") && _screen != null && _screen.IsMaximizedUnder;
@@ -1751,6 +1754,10 @@ public partial class IslandWindow : Window, IIslandHost
                 break;
             case "slimOverMaximized":
                 if (_mode is Mode.Compact or Mode.Slim)
+                    SetMode(RestingMode());
+                break;
+            case "slimStrip":
+                if (_mode is Mode.Compact or Mode.Slim or Mode.Media)
                     SetMode(RestingMode());
                 break;
             case "equalizer":
