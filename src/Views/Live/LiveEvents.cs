@@ -7,6 +7,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using NotchIsland.Core;
+using NotchIsland.Services;
 
 namespace NotchIsland.Views.Live;
 
@@ -115,6 +116,8 @@ public static class LiveEvents
     public const double DeviceHeight = 80;
     public const double UpdateWidth = 330;
     public const double UpdateHeight = 42;
+    public const double ModeWidth = 360;
+    public const double ModeHeight = 34;
 
     // "Update 2.3.0 available" with a button that opens the release page. Nothing is downloaded here.
     public static FrameworkElement UpdateAvailable(string version, Action open)
@@ -147,6 +150,57 @@ public static class LiveEvents
         row.Children.Add(button);
         row.Children.Add(label);
         SlideIn(label, -10, 80);
+        return row;
+    }
+
+    // An operating mode switched in Armoury Crate or with Fn+F5: the mode's icon pops in its colour, its name slides
+    // in, and what it does sits at the right in grey.
+    public static FrameworkElement ModeChanged(PerformanceMode mode)
+    {
+        var brush = OperatingModeLook.ColorOf(mode);
+        var icon = OperatingModeLook.IconOf(mode, 15, brush);
+        var badge = new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromArgb(46, ((SolidColorBrush)brush).Color.R, ((SolidColorBrush)brush).Color.G, ((SolidColorBrush)brush).Color.B)),
+            Child = icon,
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new ScaleTransform(0, 0),
+        };
+        var name = new TextBlock
+        {
+            Text = $"{PerformanceModeService.NameOf(mode)} mode",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(9, 0, 10, 0),
+        };
+        var about = new TextBlock
+        {
+            Text = OperatingModeLook.Description(mode),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = new SolidColorBrush(Color.FromArgb(160, 255, 255, 255)),
+        };
+        var row = new DockPanel { LastChildFill = false, Margin = new Thickness(14, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(about, Dock.Right);
+        row.Children.Add(badge);
+        row.Children.Add(name);
+        row.Children.Add(about);
+
+        var pop = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(90),
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.6 },
+        };
+        ((ScaleTransform)badge.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        ((ScaleTransform)badge.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+        SlideIn(name, -10, 120);
+        SlideIn(about, 10, 200);
         return row;
     }
 
