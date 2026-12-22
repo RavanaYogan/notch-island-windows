@@ -281,6 +281,10 @@ Free and open to everyone under the [MIT License](LICENSE). Use it, change it, s
 Like it? **[Star Notch Island for Windows](https://github.com/RavanaYogan/notch-island-windows)** and
 [follow @RavanaYogan](https://github.com/RavanaYogan) for new releases.
 
+## No scraping or AI training
+
+Please don't scrape this repository, mirror it onto directory or aggregator sites, or use its code, text or images to train AI models. The MIT license still applies to the code; this is a request, not a change to the license.
+
 ## More from Ravana Yogan
 
 - [Notch Island for Linux](https://github.com/RavanaYogan/notch-island) - Dynamic Island-style notch for GNOME
